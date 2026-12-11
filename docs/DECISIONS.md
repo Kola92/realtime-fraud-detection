@@ -249,3 +249,35 @@ Acceptable for v1, noted as a limitation.
 **What breaks if changed:** One shared RNG drawn sequentially makes every
 account depend on all earlier ones, so a regression test or a demo
 replay silently changes when the population size changes.
+
+---
+
+## ADR-010: StateStore snapshot interface and precise feature definitions
+
+**Status:** Accepted
+
+**Problem solved:** One feature function must give identical vectors in
+batch training and in live scoring (ADR-007), and must never see the
+event it is scoring.
+
+**Decision:** A StateStore Protocol with four methods: put_profile,
+get_profile, load, record. load returns an immutable AccountState
+snapshot, compute_features is a pure function of (event, profile,
+snapshot), and record is called only after scoring. In Redis this maps
+to one pipelined read and one pipelined write per event, which keeps the
+command budget small. Per-account memory is bounded (devices 50,
+merchants 200, countries 20, least recently seen evicted first).
+Out-of-order events for an account are rejected, not silently absorbed,
+which makes the ADR-006 limitation explicit. Precise definitions are in
+DATA_MODEL Amendment 2.
+
+**Traded away:** An abstraction layer and snapshot copies on every load.
+Known limitation: flagged events still feed the account baseline, so a
+fraud burst widens what counts as normal for the next transaction.
+Whether to exclude flagged events from the baseline is decided after the
+evaluation numbers exist.
+
+**What breaks if changed:** Reading state piecemeal during scoring
+invites races and leakage in the Redis store. Recording before computing
+makes every event count itself. Letting an out-of-order event through
+corrupts windows without any error.

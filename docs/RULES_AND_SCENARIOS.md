@@ -57,3 +57,20 @@ too easy.
   honest and most useful table in the write-up.
 - All of it is synthetic, so the numbers demonstrate the pipeline, not
   real-world fraud detection performance.
+
+## 4. Measured false-positive baseline on normal traffic
+
+Draft v1 thresholds against 280,541 normal events (2,000 accounts, 60
+days, seed 42, no fraud injected). Percent of all events:
+
+| Rule condition | Fires on normal traffic |
+|---|---|
+| R001 count_1h >= 6 | 0.000 |
+| R002 geo velocity above 900 km/h | 0.000 (0.001 before the 50 km movement floor) |
+| R003 count_1h >= 4, small amount, card_online | 0.002 |
+| R005 transfer, zscore >= 4, history >= 10 | 0.009 |
+| R006 new device and zscore >= 2 (MEDIUM) | 0.023 |
+
+The R002 finding came from this exact check: location scatter inside one
+city, combined with the 60 second time floor, produced fake impossible
+travel until the 50 km floor was added.

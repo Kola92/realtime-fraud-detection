@@ -100,3 +100,20 @@ account stats hash (section 4) accumulates ln(amount_ngn_minor). The
 ZSET members in acct:{id}:txns store amount_ngn_minor. ScoredEvent gains
 fx_version and amount_ngn_minor. The FX table is a versioned constant
 in core, for example NGN 1, USD 1500, GBP 1900, EUR 1650 (illustrative).
+
+## Amendment 2: feature definitions made precise (ADR-010)
+
+- Windows are strict: a prior event is inside a window when its time is
+  greater than (current time minus the window). Exactly one hour old is
+  outside the one-hour window.
+- amount_zscore uses the sample standard deviation of ln(amount_ngn_minor),
+  floored at 0.25, and is 0 with fewer than 5 prior observations.
+- log_secs_since_last uses the 30-day cap when there is no previous event.
+- log_geo_velocity_kmh treats any location change under 50 km as zero
+  movement (geo-IP and GPS noise), then applies the 60 second floor and
+  the 5000 km/h cap as before.
+- hour_sin and hour_cos use the fractional hour (hour + minute/60 +
+  second/3600) in the account's home timezone.
+- is_new_device is 0 when the event carries no device id.
+- Per account, events must arrive in event-time order; the store rejects
+  an event older than the last one recorded.
