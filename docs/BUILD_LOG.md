@@ -83,3 +83,17 @@ often the draft HIGH rules fire on normal traffic exposed that
 impossible-travel was firing on location noise inside one city. The fix
 is a 50 km movement floor in the feature definition, written down as
 DATA_MODEL Amendment 2 and recorded in RULES_AND_SCENARIOS section 4.
+
+## Entry 9: The rule engine, and testing the tests
+
+Eight rules as pure functions over the feature vector, one engine that
+runs all of them and never stops at the first hit. The part worth
+writing down: before trusting the rule tests I mutated the code on
+purpose (>= to >, <= to <, raw amount instead of NGN amount, the R008
+window edges) and confirmed each mutation made a test fail. Tests that
+pass on the first run prove nothing until you know they can fail.
+Also learned why distance limits are compared in log space: the feature
+vector stores log1p values, and converting back introduces float
+round-off exactly where a threshold decision sits. Normal traffic
+produces 0.0114 percent flagged events, which is the floor the fraud
+scenarios will be measured against.
