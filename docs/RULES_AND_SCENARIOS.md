@@ -74,3 +74,17 @@ days, seed 42, no fraud injected). Percent of all events:
 The R002 finding came from this exact check: location scatter inside one
 city, combined with the 60 second time floor, produced fake impossible
 travel until the 50 km floor was added.
+
+## 5. Rule engine v1 notes (ADR-011)
+
+- R008 window: home-time hour from 01:00 inclusive to 05:00 exclusive.
+- R004 "home distance above 300 km" and R002 "above 900 km/h" are strict
+  comparisons, evaluated in log1p space.
+- Measured on the same 280,541 normal events: R003 fires 6 times, R005
+  26 times, R006 65 times; R001, R002, R004, R007 and R008 never fire.
+  32 events are flagged (any HIGH), 0.0114 percent. This is the false
+  alarm floor. It says nothing about recall, which needs the fraud
+  scenarios and their legitimate twins (next step). R004, R007 and R008
+  cannot fire on normal traffic by construction, because normal traffic
+  has no foreign or distant activity, so their false-positive rate is
+  only measurable once the legitimate twins exist.

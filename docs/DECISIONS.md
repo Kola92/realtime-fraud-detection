@@ -281,3 +281,35 @@ evaluation numbers exist.
 invites races and leakage in the Redis store. Recording before computing
 makes every event count itself. Letting an out-of-order event through
 corrupts windows without any error.
+
+---
+
+## ADR-011: Rule engine as pure functions, all rules always evaluated
+
+**Status:** Accepted
+
+**Problem solved:** Rules must be unit-testable one by one, identical
+offline (evaluation) and online (scorer), and explainable per
+transaction. The dashboard has to show why something was flagged.
+
+**Decision:** Each rule is a pure function of (event, profile, feature
+mapping) returning a RuleHit or None. evaluate_rules runs every rule in
+code order and returns a RuleVerdict with all hits and the
+rules_version. Only HIGH hits flag an event. Distance and speed limits
+are compared in log1p space against precomputed constants, because the
+feature vector stores log1p values and a round trip through expm1 can
+flip a decision exactly on a limit. R003 compares the NGN-normalised
+amount (ADR-008). R008 uses the account's home-time hour, 01:00
+inclusive to 05:00 exclusive, which resolves the catalog's "between 01
+and 05".
+
+**Traded away:** Speed. Evaluating all eight rules on every event costs
+a few extra comparisons, and rules do not get first-match-wins
+shortcuts. Also, thresholds are hard-coded constants in v1, not
+configuration; changing one means a new rules_version.
+
+**What breaks if changed:** Short-circuiting on the first hit hides the
+other reasons from reviewers and corrupts the rules-versus-model
+ablation. Comparing in linear space reintroduces boundary flips. Rules
+that read state directly, instead of the feature vector, would break the
+train/serve parity guarantee of ADR-007.
