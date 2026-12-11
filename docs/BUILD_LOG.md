@@ -68,3 +68,18 @@ account's local timezone then converted to UTC, merchants follow a Zipf
 distribution, and amounts are lognormal per account with a channel
 multiplier. scripts/describe_traffic.py prints channel mix, amount
 quantiles and hourly shape so the output is judged by eye, not assumed.
+
+## Entry 8: StateStore, feature vector and a bug found by measuring
+
+Built the StateStore interface with an in-memory implementation and the
+21-feature pure function, with Welford running statistics, bounded
+per-account memory and event-time windows. Two of my own tests failed on
+first run, and both were wrong expectations that taught something real:
+an outlier recorded into the history inflates the baseline for the next
+outlier, and a transaction 25 hours later has no prior 24-hour history
+because the current event is never counted. Then the important part:
+running all 280k generated events through the pipeline and measuring how
+often the draft HIGH rules fire on normal traffic exposed that
+impossible-travel was firing on location noise inside one city. The fix
+is a 50 km movement floor in the feature definition, written down as
+DATA_MODEL Amendment 2 and recorded in RULES_AND_SCENARIOS section 4.
