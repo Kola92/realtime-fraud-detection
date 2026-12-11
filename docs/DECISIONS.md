@@ -224,3 +224,28 @@ exactly and no external service is needed.
 **What breaks if changed:** Live FX rates make replays and training
 non-reproducible and add a failure dependency to the scoring path.
 Using raw amount_minor reintroduces the currency-mixing bug.
+
+---
+
+## ADR-009: One independent random stream per account
+
+**Status:** Accepted
+
+**Problem solved:** Reproducible data that stays stable as the project
+grows. Account i is generated from its own SeedSequence child, derived
+from (seed, i) only, and split again into a profile stream and a traffic
+stream.
+
+**Decision:** Adding or removing accounts never changes any other
+account's data, and changing traffic logic never changes who the
+accounts are. Merchants are chosen with Zipf weights so each account has
+a few favourites. IP addresses come from the RFC 5737 documentation
+ranges so no real address appears anywhere.
+
+**Traded away:** Accounts are statistically independent, so there are no
+cross-account effects such as shared fraud-ring devices or shared IPs.
+Acceptable for v1, noted as a limitation.
+
+**What breaks if changed:** One shared RNG drawn sequentially makes every
+account depend on all earlier ones, so a regression test or a demo
+replay silently changes when the population size changes.

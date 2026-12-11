@@ -58,3 +58,13 @@ Windows. Wrote the core Pydantic models with extra=forbid (a label field
 on an event is a validation error, enforcing ADR-002), strict integer
 money, timezone-aware UTC datetimes, immutable instances, and the static
 FX table from ADR-008, all with unit tests.
+
+## Entry 7: Normal-traffic generator
+
+Built the seeded population and the normal-traffic generator before any
+fraud injection, so we can see what ordinary behaviour looks like first.
+Each account gets its own random stream (ADR-009), hours are drawn in the
+account's local timezone then converted to UTC, merchants follow a Zipf
+distribution, and amounts are lognormal per account with a channel
+multiplier. scripts/describe_traffic.py prints channel mix, amount
+quantiles and hourly shape so the output is judged by eye, not assumed.
