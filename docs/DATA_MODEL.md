@@ -117,3 +117,23 @@ in core, for example NGN 1, USD 1500, GBP 1900, EUR 1650 (illustrative).
 - is_new_device is 0 when the event carries no device id.
 - Per account, events must arrive in event-time order; the store rejects
   an event older than the last one recorded.
+
+## Amendment 3: ground truth store (ADR-012)
+
+This replaces the `truth:{txn_id}` row in section 4. A 24 hour expiry
+would delete labels long before a 60-day evaluation finishes, and ADR-002
+already calls the store a hash.
+
+| Key | Type | Content |
+|---|---|---|
+| truth:{txn_id} | HASH | is_fraud, scenario, is_twin, group_id; no expiry for evaluation runs, 24h expiry for the live demo only |
+
+- Only injected events (fraud and legitimate twins) have an entry. A
+  txn_id with no entry is ordinary normal traffic.
+- group_id is `{scenario}:{account_id}`; each account carries at most one
+  scenario instance.
+- Echo effects (an owner's genuine event flagged because of earlier
+  fraud) are computed in evaluation from the truth store plus timestamps.
+  They are never stored as labels.
+- The producer is the only writer. core/, scorer/ and api/ never import
+  producer.truth, and a test enforces it.

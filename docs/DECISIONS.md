@@ -313,3 +313,155 @@ other reasons from reviewers and corrupts the rules-versus-model
 ablation. Comparing in linear space reintroduces boundary flips. Rules
 that read state directly, instead of the feature vector, would break the
 train/serve parity guarantee of ADR-007.
+
+---
+
+## ADR-012: Fraud injection, legitimate twins and a separate truth store
+
+**Status:** Accepted
+
+**Problem solved:** Fraud scenarios and their legitimate twins
+(RULES_AND_SCENARIOS section 2) must be added to normal traffic at about
+1 percent, without breaking per-account determinism (ADR-009), without
+leaking labels to the scorer (ADR-002), and without the generator itself
+creating false positives. Writing the spec out against real numbers
+exposed two problems. The longest distance between any two of our
+Nigerian cities is Lagos to Kano, 835 km, so "impossible travel, cities
+more than 1,000 km apart" cannot happen inside Nigeria. And a flat
+"6 hours or more" for long-haul travel makes legitimate trips look
+impossible: Lagos to New York in 6 hours is 1,412 km/h and Lagos to Dubai
+is 980 km/h, both above R002's 900 km/h. The six decisions below settle
+scheduling, the truth store, where field values come from, geography,
+what gets measured, and the Welford baseline. Code lives in
+producer/truth.py, producer/scenarios.py (one pure builder per scenario),
+producer/injection.py and scripts/describe_scenarios.py. All scenario
+constants are versioned together as `scenarios-v1`.
+
+### D1. Scheduling and rate control
+
+- Each account gets at most one scenario instance. Which one comes from a
+  categorical draw on the account's own injection stream, built as
+  `SeedSequence([seed, INJECTION_TAG]).spawn(n_accounts)`.
+- Each of the 5 fraud scenarios has probability 0.056. Each matching twin
+  also has 0.056; takeover's two twins (legitimate traveler, new-device
+  upgrade) split theirs 50/50. About 44 percent of accounts stay clean.
+- Instances average about 25 fraud events summed across the 5 scenarios,
+  so 2,000 x 0.056 x 25 is about 2,800 fraud events, about 1 percent of
+  traffic. The real rate is measured, not assumed.
+- Warm-up: an instance starts no earlier than
+  `max(start + 7 days, the account's 10th normal event + 1 minute)` and
+  must finish before the period ends. Start times are drawn uniformly over
+  that window, so the train, validation and test splits each get their
+  share. An account whose window is empty is demoted to clean and counted.
+- Twins that copy the owner's own behaviour (new-device upgrade, shopping
+  burst, salary day, rent) keep the drawn day but take their clock time
+  from the owner's hour weights, so a twin is not odd just for its hour.
+  Fraud keeps the uniform time.
+
+### D2. Truth store shape and transport
+
+- producer/truth.py defines a frozen
+  `TruthRecord(is_fraud, scenario, is_twin, group_id)` and a `TruthStore`
+  mapping txn_id to TruthRecord. Only injected events are stored. An event
+  with no entry is ordinary normal traffic.
+- `inject()` returns `InjectedTraffic(events, truth, ...)`. The scorer
+  path only ever receives `events`.
+- `group_id` is `"{scenario}:{account_id}"`, readable and unique because
+  each account has at most one instance.
+- In Redis (step 7) records go to `truth:{txn_id}` as a HASH with no
+  expiry for evaluation runs and a 24 hour expiry for the live demo only
+  (DATA_MODEL Amendment 3).
+- An import-boundary test fails if anything under core/, scorer/ or api/
+  imports producer.truth, directly or transitively. api/ is included
+  because DATA_MODEL section 7 already says the API never reads labels.
+
+### D3. Where scenario field values come from
+
+Every field comes from one of two places, set per scenario.
+
+- **Owner context**, from HiddenProfile: known devices, known payees and
+  merchants, ip_pool, home city with the same jitter as normal traffic.
+- **Attacker context**, from the injection stream: a new device id in the
+  same `dev_%08x` format, an IP from DOC_IPS outside the owner's pool,
+  card merchants outside the owner's 12, and payees outside the owner's 8
+  (these play the mule accounts).
+- No format leakage: attacker values come from the same pools and formats
+  as normal traffic. No `dev_fraud_*` ids, no special IP range.
+- "Typical" amount means the owner's
+  `median_amount_ngn x CHANNEL_AMOUNT_MULTIPLIER[channel]`.
+- Abroad: card_present carries no device or IP (the validator enforces
+  this). Card payments abroad are in GBP in London and USD everywhere
+  else, because GHS, AED and ZAR are not in the enum. Transfers stay in
+  NGN, the account's own currency, wherever they are sent from.
+- Attacker activity with no travel element (card testing, velocity burst,
+  drain) geolocates to the owner's home city.
+- Subtlety comes from parameter ranges whose low end sits below a rule
+  threshold, not from a "subtle" flag. Takeover runs from 2.5 to 8 times
+  typical, so at the low end the z-score is around 1.3 and R004 misses it.
+  20 percent of takeovers come from a Nigerian city more than 300 km from
+  home, to exercise R004's distance branch. 50 percent of drains use the
+  owner's known device (authorised push payment fraud), so R004 and R006
+  cannot catch them for free.
+
+### D4. Keeping geography consistent
+
+- Fraud is added on top of normal traffic. The real owner keeps
+  transacting at home, which is exactly the conflict impossible travel
+  detects.
+- Legitimate travel replaces normal traffic. While a traveler or long-haul
+  twin is away, their normal events are suppressed for the trip plus the
+  flight time on each side, because a person who is abroad does not also
+  shop at home.
+- Impossible travel uses city pairs that really are more than 1,000 km
+  apart, so a foreign city is always involved (Accra is 407 km from Lagos
+  and only qualifies from Kano). The fraud event is placed 20 to 90 minutes
+  after one of the owner's real normal events.
+- The long-haul twin gap is `max(6 h, distance / 700 km/h + 2 h)`. Every
+  flight leg of every trip uses at least `distance / 700 km/h + 2 h`.
+- About 25 percent of travelers visit two countries, so R007 and R008
+  get a measurable false-positive rate.
+- Regression tests: with injection off, traffic is byte-identical to the
+  normal generator; with it on, the surviving normal events are an exact,
+  byte-identical, ordered subset of the original. The suppressed count is
+  reported.
+
+### D5. What scripts/describe_scenarios.py measures
+
+Per scenario: instances and events; rule recall per event and per
+instance (an instance is caught if any of its events is flagged); twin
+false-positive rate per event and per instance; echo false positives,
+counted separately (non-fraud events flagged on an account within 24
+hours after that account's fraud group ends, computed from the truth
+store and timestamps, never stored as labels); and the organic
+false-positive rate on accounts never touched. Card testing cannot reach
+100 percent per-event recall, because R003 needs 4 prior transactions in
+the hour, so per-instance recall is the business metric.
+
+### D6. Flagged and fraud events in the Welford baseline
+
+No change in step 5. Flagged and fraud events keep feeding the account
+baseline (ADR-010). Step 6 measures how much fraud contaminates the
+z-score before anything is changed.
+
+**Traded away:** Per-scenario counts vary binomially (about 112 plus or
+minus 10 instances) instead of being exact. About 28 percent of accounts
+carry fraud, far more than in reality; that buys enough instances for
+per-scenario recall to mean something, and the README says so. Treating
+a missing truth entry as normal means a dropped label fails silently,
+which the truth-count invariant tests cover. With injection on, the
+normal-event count drops by the suppressed travel events. More
+parameters to track, all in one versioned constants block.
+
+**What breaks if changed:** A global shuffle ties fraud assignment to
+n_accounts and breaks ADR-009. Several instances per account mix echo
+effects between scenarios. Dropping the warm-up means R005 (history of
+10) and the z-score cannot fire, so recall falls to zero for the wrong
+reason. Labels on the event leak into features, and a 24 hour truth expiry
+during evaluation wipes the labels. A recognisable attacker device or IP
+format gives perfect, meaningless recall. The spec's flat 6 hour long-haul
+gap makes R002 fire on legitimate New York and Dubai trips, so the twin
+false-positive rate would be the generator's fault. Not suppressing
+traffic during travel has travelers shopping in Lagos and London in the
+same hour. Reporting only per-event recall understates burst detection,
+and lumping echo hits in with twin false positives blames R002 for a cost
+the fraud itself caused.
