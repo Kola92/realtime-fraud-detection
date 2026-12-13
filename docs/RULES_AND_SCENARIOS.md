@@ -88,3 +88,69 @@ travel until the 50 km floor was added.
   cannot fire on normal traffic by construction, because normal traffic
   has no foreign or distant activity, so their false-positive rate is
   only measurable once the legitimate twins exist.
+
+## 6. Scenario generator v1 and first measured recall (ADR-012)
+
+Generator notes beyond the section 2 table:
+
+- Impossible travel uses cities really more than 1,000 km from home, so
+  a foreign city is always involved. Accra qualifies only from Kano
+  (1,198 km); from Lagos it is 407 km.
+- Long-haul twins wait `max(6 h, distance / 700 km/h + 2 h)` between the
+  last home event and the first event abroad, and every flight leg of
+  every trip takes at least `distance / 700 km/h + 2 h`. The spec's flat
+  6 hours would have made Lagos to New York 1,412 km/h.
+- Travel twins suppress the owner's home traffic for the trip plus the
+  flights. Fraud never suppresses anything.
+- Travelers pay in person at local merchants they have never used, and
+  online at their usual merchants, on their own device.
+- Card payments abroad are GBP in London and USD elsewhere; transfers
+  stay NGN.
+
+Measured with `scripts/describe_scenarios.py` (2,000 accounts, 60 days,
+seed 42, rules-v1, scenarios-v1). 284,503 events: 279,202 normal, 2,739
+fraud (0.96 percent) and 2,562 twin. 1,339 normal events were suppressed
+during travel, and 1 impossible-travel account was demoted to clean
+because its window did not fit.
+
+| Fraud scenario | Instances | Events | Recall per event | Recall per instance | Rules |
+|---|---|---|---|---|---|
+| Account takeover | 107 | 211 | 27.5% | 53.3% | R004 39, R002 31, R005 1 |
+| Card testing | 110 | 881 | 51.1% | 100% | R003 450, R001 239 |
+| Impossible travel | 107 | 107 | 100% | 100% | R002 107 |
+| Velocity burst | 110 | 1,269 | 50.8% | 100% | R001 618, R003 85 |
+| Account drain | 136 | 271 | 7.4% | 13.2% | R005 20 |
+
+| Twin | Of | Instances | FP per event | FP per instance | Rule hits (any severity) |
+|---|---|---|---|---|---|
+| Legitimate traveler | takeover | 40 | 0% | 0% | R008 7 |
+| New-device upgrade | takeover | 60 | 0% | 0% | R006 2 |
+| Shopping burst | card testing | 108 | 1.4% | 5.6% | R003 6 |
+| Long-haul travel | impossible travel | 108 | 0% | 0% | R008 15 |
+| Salary day | velocity burst | 107 | 1.9% | 9.3% | R001 9, R005 1, R006 1 |
+| Rent or fees | account drain | 110 | 0.9% | 0.9% | R005 1, R006 1 |
+
+Echo false positives (the owner's genuine events flagged within 24 hours
+after the fraud ends): impossible travel 58 of 272 events (21.3%), all
+R002, the owner's next home transaction after the foreign one; takeover
+32 of 247 (13.0%), all R002; velocity burst 10 of 274 (3.6%) and card
+testing 9 of 274 (3.3%), all R001; drain none. Organic false positives
+on the 897 untouched accounts: 12 of 122,859 events (0.01%), R005 11 and
+R003 1.
+
+What the numbers say:
+
+- Card testing reaches 100 percent per instance but only 51 percent per
+  event, as expected: R003 needs 4 prior transactions in the hour.
+- Drain is the weak spot. The median amount z-score of a drain transfer
+  is 3.0 (10th to 90th percentile 2.3 to 3.8), so R005's threshold of 4
+  misses most of them. Rent twins sit at a median of 2.6, so the two
+  overlap. The account-wide baseline mixes channels, and transfers are
+  typically 3 times a card payment, which compresses a transfer's
+  z-score. Tuning belongs to the validation split, not to this table.
+- Takeover's median z-score is 2.1, so most takeovers sit below R004's
+  2.5 by design (D3). Half the takeover instances are caught.
+- R007 never fires: no traveler had 3 countries inside 24 hours, because
+  each country gets at least 2 days. R008 fires 22 times on twins, all
+  LOW severity, mostly New York trips whose daytime is night in Lagos.
+- Travel twins produce no R002 hit at all, which is the point of D4.
