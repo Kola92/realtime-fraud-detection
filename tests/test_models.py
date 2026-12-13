@@ -61,8 +61,9 @@ def test_amount_bounds(bad):
 
 
 def test_naive_datetime_is_rejected():
+    naive = datetime.fromisoformat("2026-10-09T10:00:00")  # no tzinfo, on purpose
     with pytest.raises(ValidationError):
-        TransactionEvent(**event_data(occurred_at=datetime(2026, 10, 9, 10, 0)))  # noqa: DTZ001 - naive on purpose
+        TransactionEvent(**event_data(occurred_at=naive))
 
 
 def test_offset_datetime_is_normalized_to_utc():

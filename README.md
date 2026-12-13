@@ -5,8 +5,11 @@ transaction is scored by two independent signals, a rule engine and an
 Isolation Forest anomaly model, and flagged transactions appear on a
 live Angular dashboard over WebSockets.
 
-**Status:** design phase. Architecture, data model and event contracts
-are documented; no application code yet.
+**Status:** in progress. Built and tested offline: core event models,
+the seeded normal-traffic generator, fraud scenarios with legitimate
+twins and a separate truth store, the 21-feature pipeline and the rule
+engine. Not built yet: Redis Streams, the scorer service, the Isolation
+Forest, the API and the dashboard.
 
 ## Planned architecture
 
@@ -26,4 +29,7 @@ are documented; no application code yet.
 
 All transactions are synthetic. Evaluation metrics demonstrate that the
 pipeline works end to end, not that the model would catch real-world
-fraud.
+fraud. Fraud is about 1 percent of transactions, but it is spread over
+about 28 percent of accounts, far more than any real bank sees. That is
+deliberate: it gives each fraud scenario around a hundred instances, so
+per-scenario recall means something (ADR-012).

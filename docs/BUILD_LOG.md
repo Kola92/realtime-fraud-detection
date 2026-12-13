@@ -97,3 +97,41 @@ vector stores log1p values, and converting back introduces float
 round-off exactly where a threshold decision sits. Normal traffic
 produces 0.0114 percent flagged events, which is the floor the fraud
 scenarios will be measured against.
+
+## Entry 10: Fraud scenarios, legitimate twins and a truth store
+
+Wrote ADR-012 before any code, because writing the spec against real
+distances broke it twice: no two of our Nigerian cities are more than
+835 km apart, so "impossible travel over 1,000 km" needs a foreign city,
+and a flat 6 hour gap for long-haul travel made a legitimate Lagos to
+New York trip look like 1,412 km/h. Then built one pure builder per
+scenario, an injector that gives each account at most one scenario from
+its own random stream, and a truth store that sits beside the events,
+never on them. Legitimate travel removes the owner's home transactions
+while they are away; fraud is laid on top of them, which is exactly the
+conflict that impossible travel detects.
+
+Tests that matter: with injection off the traffic is byte-identical to
+before, with it on the surviving normal events are an exact ordered
+subset, there is one truth entry per injected event, no legitimate pair
+of events implies a plane faster than 700 km/h, and nothing under core/,
+scorer/ or api/ can import the labels, directly or transitively. As in
+Entry 9, every one of those tests was checked by breaking the code on
+purpose (no suppression, flat 6 hour gap, injected events winning
+timestamp ties, a label import in core, attacker using the owner's phone,
+no warm-up, one dropped label). Two mutants survived the first version
+of the tests; both tests were fixed.
+
+A lint lesson: the `# noqa: DTZ001` in test_models.py was not dead.
+ruff 0.16.10, the version in requirements.lock, enables the DTZ rules by
+default and 0.17.7 does not, so the comment was needed on one version and
+an error (RUF100) on the other. The fix is to build the naive datetime
+with `datetime.fromisoformat`, which is clean on both. pyproject.toml
+selects no rules, so the lint result depends on ruff's defaults.
+
+First measurement (RULES_AND_SCENARIOS section 6): fraud is 0.96 percent
+of events. Impossible travel, card testing and velocity bursts are
+caught per instance every time; takeover half the time; drain only 13
+percent, because a drain transfer's z-score sits around 3 against
+R005's 4. That is the most useful finding so far, and it goes to step 6
+along with how much fraud contaminates the baseline.
