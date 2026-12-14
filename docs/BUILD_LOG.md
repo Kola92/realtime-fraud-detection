@@ -464,8 +464,12 @@ either group has fewer than 10; NO otherwise.
 At z 3.5 or more the model catches 5 of 26 (19%); below z 3.0, 18 of
 72 (25%). The verdict is **NO**: the z-score is not what limits the
 model's drain recall, so ADR-013 D6's trigger does not fire and D6
-stands as decided. The six drains at z 4 or more are all caught by the
-rules, not the model.
+stands as decided. All 6 drains at z 4 or more are caught by the rules
+and by none of the model, so the model does not rank the most extreme
+amounts as most anomalous. That is the clearest case in the data for
+keeping both signals. R005's line is z 4, so the rule side holds by
+construction; the finding is the model's 0 of 6. The rules catch no
+other drains.
 
 Contamination, the effect D6 was about, can only touch an instance's
 later events. First events can't be contaminated, and they are missed
@@ -499,3 +503,53 @@ The two docstrings in `src/fraudsvc/evaluation/ablation.py` that said
 PR-AUC now say average precision (AP). That is a docstring-only change.
 
 Sandbox: 203 tests pass. The three scripts take about 45 s each.
+
+## Entry 16: Step 6 closed, the v2 backlog, and where Redis runs
+
+Chat 2 passed the diagnosis fixes (`546f6b4`), which closes step 6. Its
+review also caught its own mistake: the margin check it had specified,
+`min(abs(score - threshold))`, is always 0, because the threshold is a
+validation row's own score. The scripts already print the rows at the
+threshold and the smallest margin among the others instead.
+
+**Not in v1.** Step 6 found two weaknesses that v1 documents rather
+than fixes, because fixing them means changing the data or the rules
+after the test split has been read.
+
+1. **Drain detection.** The model alone catches 38 of 143 validation
+   drain events. The z-band test said the z-score is not the limit, so
+   ADR-013 D6 stands and this is not a baseline-contamination fix. v2
+   investigates, from the data only, the generator's drain amount
+   multiplier and where R005's line sits against it.
+2. **Ordinary travel in normal traffic.** Every legitimate foreign row
+   is a planted twin and no domestic row is more than 50 km from home,
+   so the model learns that far from home means fraud: 35.07% alert rate
+   on legitimate foreign rows, against 0.33% domestic. v2 adds ordinary
+   trips to the normal-traffic generator and measures again, comparing
+   alert vectors (ADR-013 Amendment 1).
+3. **rules-v2.** A rule set revised against the step 6 findings. It is
+   evaluated on a fresh population with a different seed: seed 43, the
+   same 6,000 accounts over 60 days, fixed before any rules-v2 work
+   starts. A new split of the seed-42 data would overlap the spent test
+   period.
+4. **Sharded scorers.** The ADR-003 scale path, streams sharded by
+   hash(account_id) modulo N. Not needed for a demo under the 100
+   ops/sec cap.
+
+**Where Redis runs (ADR-014).** Step 7 puts feature state and the
+streams on Redis, and the laptop this is built on is bank-managed: no
+admin installs, no unvetted binaries. So the laptop never runs or
+reaches a Redis server. Redis-backed tests carry a `redis` marker and
+skip when `REDIS_URL` is unset. When it is set, an unreachable server is
+an error, and any skipped Redis test fails the session, so a green run
+can't hide a dead server. Real Redis runs in the sandbox and in a GitHub
+Actions service container, both on Redis 7.0.15. The demo will use
+Redis Cloud's free 30 MB plan, which has no TLS: accepted for synthetic
+data, with the risk and four mitigations written into ADR-014. Upstash
+was rejected because idle blocking reads alone would use about twice
+its 500K monthly command allowance; Render's one free Key Value
+instance is already in use and loses data on restart.
+
+From step 7, a commit merges to main when the laptop output matches, a
+CI run on the same commit is green with 0 skipped tests quoted in the
+status file, and Chat 2 gives it a PASS.
