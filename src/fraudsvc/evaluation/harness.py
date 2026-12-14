@@ -4,6 +4,11 @@ This package reads the ground truth, so it lives outside core/, scorer/ and api/
 stay blind to labels (ADR-002). It scores one account at a time (ADR-013 D4): each account's
 events are generated, run through features and rules on a fresh state store, written into
 preallocated arrays and dropped. The merged global stream is never built.
+
+HIGH rule hits are stored per row as a bitmask: bit i is set when the i-th rule in
+fraudsvc.core.rules.RULES fired at HIGH severity, so under rules-v1 bit 0 is R001 and bit 7 is
+R008. Every ScoredRows carries the RULES_VERSION and the code order it was built with, so a
+rules-v2 or a reordering of RULES can't be read with the old mapping.
 """
 
 from collections.abc import Callable
@@ -14,7 +19,7 @@ from enum import IntEnum
 import numpy as np
 
 from fraudsvc.core.features import FEATURE_NAMES, FeatureExtractor
-from fraudsvc.core.rules import Severity, evaluate_rules
+from fraudsvc.core.rules import RULES, RULES_VERSION, Severity, evaluate_rules
 from fraudsvc.core.state import InMemoryStateStore, StateStore, to_ms
 from fraudsvc.producer.injection import inject_account, injection_seeds
 from fraudsvc.producer.population import GeneratorConfig, build_population
@@ -24,7 +29,7 @@ from fraudsvc.scorer.model import choose_threshold
 SCENARIOS: tuple[Scenario, ...] = tuple(Scenario)
 FRAUD_CODES = np.array([SCENARIOS.index(s) for s in FRAUD_SCENARIOS], dtype=np.int8)
 NORMAL = -1  # scenario code of an event no instance produced
-RULE_CODES: tuple[str, ...] = ("R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008")
+RULE_CODES: tuple[str, ...] = tuple(rule.__name__[:4].upper() for rule in RULES)  # bit order
 ROWS_PER_ACCOUNT = 200  # starting capacity; the arrays double if a run ever needs more
 
 
@@ -91,6 +96,8 @@ class ScoredRows:
     scenario: np.ndarray  # int8: NORMAL, or the index into SCENARIOS of the event's instance
     instances: dict[int, InstanceSpan]  # account index -> its one instance
     txn_ids: tuple[str, ...] | None  # kept only when asked for (parity checks)
+    rules_version: str = RULES_VERSION
+    rule_code_order: tuple[str, ...] = RULE_CODES
 
     def __len__(self) -> int:
         return len(self.time_ms)
@@ -128,10 +135,15 @@ def score_accounts(
     *,
     keep_txn_ids: bool = False,
     new_store: Callable[[], StateStore] = InMemoryStateStore,
+    initial_capacity: int | None = None,
 ) -> ScoredRows:
-    """Features, rule verdicts and labels for every event, one account at a time."""
+    """Features, rule verdicts and labels for every event, one account at a time.
+
+    initial_capacity exists for the tests, to force the arrays to grow.
+    """
     population = build_population(config)
-    cols = _Columns(ROWS_PER_ACCOUNT * max(config.n_accounts, 1))
+    capacity = initial_capacity or ROWS_PER_ACCOUNT * max(config.n_accounts, 1)
+    cols = _Columns(capacity)
     instances: dict[int, InstanceSpan] = {}
     txn_ids: list[str] = []
     for index, (hp, seed) in enumerate(zip(population, injection_seeds(config), strict=True)):
