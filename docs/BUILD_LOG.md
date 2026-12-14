@@ -185,3 +185,37 @@ branch at `0d88ce1` from a clean tree. ruff passed, 165 tests passed in
 18.6 s, and `describe_scenarios.py` and `describe_rules.py` matched the
 sandbox digit for digit (284,526 events, 1,317 suppressed, 32 flagged
 on normal traffic). Main was then fast-forwarded, with no force-push.
+
+Test timings. The step 4 suite (`26087cf`) ran 116 tests in 0.68 s.
+Step 5 took it to 165 tests in 14.40 s in the sandbox and 18.07 s on
+the laptop. The five slowest tests on each machine:
+
+| Test | Sandbox | Laptop |
+|---|---|---|
+| category draw, 200,000 accounts | 3.63 s | 6.91 s |
+| same seed gives the same stream | 1.98 s | 1.57 s |
+| injection off | 1.32 s | not in the top 5 |
+| ordered-subset fixture setup | 1.31 s | 1.06 s |
+| draw frequencies | 1.13 s | 1.03 s |
+| truth boundary, transitive import | 0.12 s | 1.32 s |
+| whole suite | 14.40 s | 18.07 s |
+
+By file in the sandbox (13.65 s timed): test_injection.py 12.78 s,
+test_scenarios.py 0.31 s, test_generator.py 0.24 s,
+test_feature_pipeline.py 0.20 s, test_truth_boundary.py 0.12 s. The
+category test alone is 25% of the sandbox run and 38% of the laptop
+run.
+
+Two predictions made before the laptop numbers came in were wrong.
+Every test would be about 1.33 times slower on the laptop: the
+category test was 1.9 times slower and the other injection tests were
+faster. All five slowest laptop tests would be in test_injection.py:
+the truth-boundary test, which starts a fresh Python with
+`subprocess.run`, took 1.32 s there against 0.12 s in the sandbox.
+Lesson kept: measure first, predict nothing.
+
+Chat 2's ruling on test speed: no test changes. The whole suite stays
+under 30 s on the laptop, and the laptop time is reported at every
+step. New step 6 tests use at most 200 accounts and 20 days with a
+module-scoped fixture, and the 6,000-account run lives only in the
+evaluation script.
