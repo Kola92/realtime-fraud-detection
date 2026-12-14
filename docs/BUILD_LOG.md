@@ -178,3 +178,10 @@ to 4, and the longest connection picked instead of the shortest. All
 six fail a test. Commits from step 5 on use the GitHub noreply address
 for the author email; the ten earlier commits keep the old one and are
 not rewritten.
+
+Verified on the real machine on 14 Dec 2026, before main moved: the
+Omen laptop (Windows, Git Bash, Python 3.13.16, ruff 0.16.10) ran the
+branch at `0d88ce1` from a clean tree. ruff passed, 165 tests passed in
+18.6 s, and `describe_scenarios.py` and `describe_rules.py` matched the
+sandbox digit for digit (284,526 events, 1,317 suppressed, 32 flagged
+on normal traffic). Main was then fast-forwarded, with no force-push.
