@@ -18,7 +18,10 @@ from fraudsvc.core.models import AccountProfile, TransactionEvent
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 WINDOW_24H_MS = 24 * 3600 * 1000
 
-# Bounded memory per account. The least recently seen entry is evicted first.
+# Bounded memory per account. The least recently seen entry is evicted first; a tie on last
+# seen is broken by the smaller key, which is how a Redis sorted set orders equal scores, so the
+# Redis store evicts the same entry (ADR-014). On the step 6 population (845,182 events) no set
+# ever reached its cap, so this tie rule changed no feature.
 MAX_DEVICES = 50
 MAX_MERCHANTS = 200
 MAX_COUNTRIES = 20
@@ -87,7 +90,7 @@ class _Mutable:
 def _touch(seen: dict[str, int], key: str, ts_ms: int, cap: int) -> None:
     seen[key] = ts_ms
     if len(seen) > cap:
-        del seen[min(seen, key=seen.__getitem__)]
+        del seen[min(seen, key=lambda k: (seen[k], k))]
 
 
 class InMemoryStateStore:

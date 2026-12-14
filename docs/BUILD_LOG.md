@@ -553,3 +553,49 @@ instance is already in use and loses data on restart.
 From step 7, a commit merges to main when the laptop output matches, a
 CI run on the same commit is green with 0 skipped tests quoted in the
 status file, and Chat 2 gives it a PASS.
+
+## Entry 17: The Redis state store and the test rule (step 7, ADR-014)
+
+`RedisStateStore` implements the StateStore Protocol on the DATA_MODEL
+section 4 keys (details in DATA_MODEL Amendment 4). The point of the
+step is parity: the same events through Redis and through the in-memory
+store must give identical feature vectors, so every choice below is
+about exactness rather than speed.
+
+- **Floats.** Welford's update runs in Python, not in a Lua script, and
+  floats are stored with `repr()`. A test asserts n, mean and m2 are
+  equal, not approximately equal, after 258 events.
+- **Eviction ties.** A Redis sorted set breaks equal scores by member
+  bytes; the in-memory store broke them by insertion order. The
+  in-memory store now breaks ties on the smaller key. Before changing
+  it, the full step 6 population was replayed with an eviction counter:
+  0 evictions in 845,182 events, so no feature and no step 6 number can
+  have moved.
+- **Read-back validation.** Profiles are validated through the pydantic
+  model when read, and a test writes a bad latitude straight into Redis
+  to prove it is rejected (ADR-014 D4).
+
+**The ADR-014 D1 rule** lives in `tests/conftest.py`. Redis tests use a
+`redis_client` fixture that skips when `REDIS_URL` is unset and pings
+the server when it is set, so a dead server errors instead of skipping.
+A session hook fails the run if `REDIS_URL` is set and any `redis`
+test was skipped. `tests/test_redis_rule.py` runs a throwaway pytest
+session for each of the three cases, so the rule is tested on every
+machine, the laptop included, with no server.
+
+**Mutation checks**, each run against the new tests and each caught:
+
+| Mutant | Caught by |
+|---|---|
+| 24h trim uses `<` instead of `<=` | the exactly-24h trim test |
+| in-memory ties broken by insertion again | the eviction tie test |
+| mean stored to 12 significant digits | 4 tests, the exact-float test included |
+| eviction keeps one entry too many | the eviction tie test |
+| profile read without validation | 3 tests, the tampered-profile test included |
+| dead server skips instead of erroring | the unreachable-server rule test |
+| the session hook removed | the skipped-test rule test |
+
+Sandbox: without `REDIS_URL`, 206 passed and 10 skipped; with it, on
+Redis 7.0.15, 216 passed and 0 skipped; with `REDIS_URL` pointing at a
+closed port, the 10 Redis tests error.
+
