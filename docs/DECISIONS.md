@@ -335,7 +335,8 @@ scheduling, the truth store, where field values come from, geography,
 what gets measured, and the Welford baseline. Code lives in
 producer/truth.py, producer/scenarios.py (one pure builder per scenario),
 producer/injection.py and scripts/describe_scenarios.py. All scenario
-constants are versioned together as `scenarios-v1`.
+constants are versioned together as `scenarios-v1` (`scenarios-v2` after
+the D4 correction below).
 
 ### D1. Scheduling and rate control
 
@@ -424,6 +425,47 @@ Every field comes from one of two places, set per scenario.
   normal generator; with it on, the surviving normal events are an exact,
   byte-identical, ordered subset of the original. The suppressed count is
   reported.
+
+### D4 correction (step 5 review): a connecting airport on two-country trips
+
+D4 said a quarter of travelers visit two countries so that R007 and R008
+get a measurable false-positive rate. That held for R008 and failed for
+R007. R007 needs 3 or more countries inside 24 hours, every country gets
+at least 2 days, and no fraud scenario touches 3 countries, so in
+scenarios-v1 R007 fired on nothing, fraud or legitimate.
+
+The fix stays inside D4. A two-country trip now flies out through a
+connecting airport in a third foreign country and makes one in-person
+purchase there, at a shop the owner has never used, in that country's
+card currency. The connection is the foreign city, other than the two
+destinations, that makes the shortest route from home to the first
+destination. Accra is a short hop from Nigeria, so a trip that includes
+it visits Accra second. Every leg, the connection included, still takes
+at least `distance / 700 km/h + 2 h`, and the purchase comes 15 to 90
+minutes after the earliest arrival that rule allows. One-country trips
+are unchanged, byte for byte.
+The constants are now `scenarios-v2`.
+
+**Problem it solves:** R007's false-positive rate on legitimate travel
+can now be measured. Home, the connection and the first destination
+can fall inside 24 hours, so R007 fires on some connecting trips and on
+nothing else. R002 stays silent on all travel.
+
+**Traded away:** Only 25 percent of about 40 travelers connect, so the
+default run measures R007 on about a dozen trips, and its rate is a
+rough estimate. With five foreign cities the shortest connection is
+usually Accra, and a trip whose destinations include Accra connects
+through a city a real traveler might not pick (Lagos to London through
+Dubai, for example). The rules only see countries and speeds, and the
+speed rule holds on every leg, so the oddity does not change a rule's
+result.
+
+**What breaks if changed:** Dropping the connection puts R007 back to
+firing on nothing, so its false-positive rate is unmeasurable again. A
+connection gap shorter than the flight-time rule makes R002 fire on a
+legitimate traveler, which would be the generator's fault, not the
+rule's. Letting a trip connect to Accra makes a 400 km flight go through
+another country, which nobody does.
 
 ### D5. What scripts/describe_scenarios.py measures
 
