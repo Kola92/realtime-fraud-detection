@@ -2,13 +2,15 @@
 
 Prints every number the sandbox and the laptop compare: rows and fraud events per split, cold
 rows, the warm rows used in the fit, same-account timestamp ties, the threshold to 12
-significant digits and the alert rates it gives. It computes no precision, recall or PR-AUC on
-any split; those belong to the ablation, after the threshold has matched on both machines.
+significant digits and the alert rates it gives. It computes no precision, recall or average
+precision on any split; those belong to the ablation, after the threshold has matched on both
+machines.
 
 The model and its card are written to artifacts/ (gitignored), then loaded back through the
 fail-closed loader to prove the saved threshold reproduces.
 """
 
+import hashlib
 import sys
 import time
 from collections import Counter
@@ -41,6 +43,11 @@ from fraudsvc.scorer.model import (
 ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
 CONFIG = GeneratorConfig(n_accounts=6000, days=60)
 SPLIT_NAMES = {Split.TRAIN: "train", Split.VALIDATION: "validation", Split.TEST: "test"}
+
+
+def score_sha256(scores: np.ndarray) -> str:
+    """SHA-256 of the float64 scores, little-endian, so two machines can prove bit-identity."""
+    return hashlib.sha256(np.ascontiguousarray(scores, dtype="<f8").tobytes()).hexdigest()
 
 
 def peak_memory() -> str:
@@ -121,6 +128,8 @@ def main() -> None:
     for name, rows in (("validation", validation), ("test", test)):
         alerts = model_alerts(scores[rows], threshold)
         print(f"{name} alert rate {alerts.mean():.4%}  ({alerts.sum()} of {rows.sum()})")
+    for name, rows in (("validation", validation), ("test", test)):
+        print(f"{name} score sha256 {score_sha256(scores[rows])}")
 
     loaded, loaded_card = load_model(ARTIFACTS)
     rescored = anomaly_scores(loaded, x[validation])
