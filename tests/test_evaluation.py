@@ -5,12 +5,13 @@ The 6,000-account run lives in the evaluation script, never here.
 """
 
 import json
+from datetime import datetime
 
 import numpy as np
 import pytest
 
 from fraudsvc.core.features import FEATURE_NAMES, MIN_HISTORY_FOR_ZSCORE, FeatureExtractor
-from fraudsvc.core.rules import Severity, evaluate_rules
+from fraudsvc.core.rules import RULES_VERSION, Severity, evaluate_rules
 from fraudsvc.core.state import InMemoryStateStore, _Mutable, to_ms
 from fraudsvc.evaluation.harness import (
     NORMAL,
@@ -18,6 +19,7 @@ from fraudsvc.evaluation.harness import (
     SCENARIOS,
     Split,
     SplitPlan,
+    _Columns,
     freeze_threshold,
     score_accounts,
 )
@@ -141,6 +143,49 @@ def test_parity_comparison_catches_a_cross_account_leak(parity):
     assert not np.array_equal(leaked.features[order], np.array([r[1] for r in merged]))
 
 
+def test_growing_the_arrays_loses_and_duplicates_nothing(parity):
+    """Capacity 16 forces about eight doublings on 2,201 rows."""
+    scored = parity[2]
+    grown = score_accounts(PARITY, keep_txn_ids=True, initial_capacity=16)
+    assert len(grown) == len(scored)
+    assert grown.txn_ids == scored.txn_ids
+    for name in ("features", "time_ms", "account", "rule_flag", "rule_codes", "scenario"):
+        assert np.array_equal(getattr(grown, name), getattr(scored, name)), name
+    assert grown.instances == scored.instances
+
+
+def test_growing_a_full_array_keeps_its_last_row():
+    """Growth when every slot is in use: the last row before the copy must survive it."""
+    cols = _Columns(4)
+    for row in range(4):
+        cols.features[row] = row
+        cols.time_ms[row] = row
+        cols.account[row] = row
+        cols.rule_flag[row] = True
+        cols.rule_codes[row] = row
+        cols.scenario[row] = row
+    cols.n = 4
+    cols.reserve(1)
+    assert len(cols.time_ms) == 8
+    assert cols.time_ms[:4].tolist() == [0, 1, 2, 3]
+    assert cols.features[:4, 0].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert cols.account[:4].tolist() == [0, 1, 2, 3]
+    assert cols.rule_flag[:4].all()
+    assert cols.rule_codes[:4].tolist() == [0, 1, 2, 3]
+    assert cols.scenario[:4].tolist() == [0, 1, 2, 3]
+
+
+def test_rule_bits_follow_the_order_of_rules_v1(parity):
+    """Pins the bit mapping. A reordered RULES or a rules-v2 fails here until the mapping and
+    RULES_VERSION are updated together."""
+    assert RULES_VERSION == "rules-v1"
+    assert RULE_CODES == ("R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008")
+    scored = parity[2]
+    assert scored.rules_version == RULES_VERSION
+    assert scored.rule_code_order == RULE_CODES
+    assert np.array_equal(scored.rule_flag, scored.rule_codes != 0)
+
+
 # --- Split assignment (ADR-013 D3) ---
 
 
@@ -151,8 +196,24 @@ def test_split_boundaries_belong_to_the_later_split():
     assert SMALL_PLAN.assign(times, SMALL).tolist() == [0, 0, 1, 1, 2]
 
 
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        ("2026-02-03T23:59:59.999+00:00", Split.TRAIN),
+        ("2026-02-04T00:00:00.000+00:00", Split.VALIDATION),
+        ("2026-02-13T23:59:59.999+00:00", Split.VALIDATION),
+        ("2026-02-14T00:00:00.000+00:00", Split.TEST),
+    ],
+)
+def test_adr013_boundary_events_land_in_the_later_split(moment, expected):
+    config = GeneratorConfig(n_accounts=1, days=60)
+    time_ms = np.array([to_ms(datetime.fromisoformat(moment))], dtype=np.int64)
+    assert SplitPlan().assign(time_ms, config).tolist() == [expected]
+
+
 def test_adr013_plan_dates():
     config = GeneratorConfig(n_accounts=1, days=60)
+    assert config.start.isoformat() == "2026-01-05T00:00:00+00:00"
     assert SplitPlan().dates(config) == {
         "train_start": "2026-01-05T00:00:00+00:00",
         "validation_start": "2026-02-04T00:00:00+00:00",
@@ -234,7 +295,9 @@ def test_a_score_at_the_threshold_alerts_and_the_next_float_below_does_not():
 def test_fit_is_deterministic_for_a_seed(small):
     scored, split, _, scores = small
     again = fit_isolation_forest(scored.features, split == Split.TRAIN, SMALL.seed)
-    assert np.array_equal(anomaly_scores(again, scored.features), scores)
+    again_scores = anomaly_scores(again, scored.features)
+    assert np.array_equal(again_scores, scores)
+    assert freeze_threshold(again_scores, split) == freeze_threshold(scores, split)
 
 
 # --- Saving and loading (ADR-013 D5, Chat 2's watch item 3) ---

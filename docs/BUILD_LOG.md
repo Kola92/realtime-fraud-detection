@@ -269,3 +269,39 @@ test now checks that the threshold is an observed validation score.
 
 Sandbox: 185 tests in 15.9 to 17.3 s over three runs, of which the new
 file takes about 3 s.
+
+Chat 2 reviewed the harness and gated it NEEDS WORK on four missing
+tests and the laptop check. The laptop had already matched at `97ce8be`
+(185 passed in 20.47 s, scikit-learn 1.9.1, numpy 2.5.3, joblib 1.6.0).
+The follow-up commit adds:
+
+- Boundary events at the ADR-013 dates: 2026-02-03T23:59:59.999Z is
+  train, 2026-02-04T00:00:00.000Z is validation, 2026-02-13T23:59:59.999Z
+  is validation, 2026-02-14T00:00:00.000Z is test. The plan-dates test
+  now also pins the config start (2026-01-05) that they hang from.
+- Array growth: `score_accounts` takes a test-only `initial_capacity`.
+  At 16 on 50 accounts × 20 days, every array, the txn ids and the
+  instances match the default run. A second test fills a 4-row array
+  exactly and grows it, because growth normally happens before an
+  account's rows are written and the array is rarely full at that
+  moment.
+- Same seed twice: the existing determinism test now also checks that
+  the two thresholds are equal, not only the scores.
+- The rule bitmask: bit i is the i-th rule in `RULES`, so under rules-v1
+  bit 0 is R001 and bit 7 is R008. `RULE_CODES` is now derived from
+  `RULES`, every `ScoredRows` carries `rules_version` and
+  `rule_code_order`, and a test pins rules-v1 and the eight codes in
+  order.
+
+Mutation checks on these, each failing a test: `>` instead of `>=` at
+the validation boundary and at the test boundary, 31 train days instead
+of 30, growth copying one row fewer than are in use, one column not
+grown, `random_state` dropped, and the bit order reversed. Growth
+copying only up to the old capacity minus one, the mutant as Chat 2
+worded it, first survived: the run never grows a full array, so the
+dropped slot was always unused. The full-array test now catches it.
+
+Sandbox after this commit: 192 tests in 19.6 to 20.4 s over four runs.
+The sandbox was slower this session as a whole: the previous commit's
+185 tests ran in 19.91 s in the same session, against 15.9 to 17.3 s
+the session before. The seven new tests add about 0.3 s.
