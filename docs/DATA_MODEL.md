@@ -137,3 +137,30 @@ already calls the store a hash.
   They are never stored as labels.
 - The producer is the only writer. core/, scorer/ and api/ never import
   producer.truth, and a test enforces it.
+
+## Amendment 4: the Redis state store (ADR-014)
+
+`RedisStateStore` (`src/fraudsvc/core/redis_state.py`) implements the
+section 4 layout behind the same StateStore Protocol as the in-memory
+store, and must give identical feature vectors (ADR-007).
+
+- Every key carries a prefix (`{prefix}acct:{id}:...`), so tests and the
+  demo can share a server; tests delete only their own prefix.
+- `acct:{id}:profile` is a HASH of the AccountProfile fields, validated
+  through the pydantic model on every read.
+- `acct:{id}:stats` holds n, mean and m2 written with `repr()`, which
+  round-trips a float exactly. Welford's update runs in Python, not Lua,
+  so the arithmetic is the same code as the in-memory store's.
+- The 24-hour list drops entries with ts <= newest - 24h, as the
+  in-memory deque does. Events in the same millisecond come back ordered
+  by txn_id rather than arrival; every feature over the list is a count
+  or an integer sum, so the order changes nothing.
+- Recency sets (devices 50, merchants 200, countries 20) evict the
+  lowest (last seen, key). A Redis sorted set orders equal scores by
+  member bytes, so the in-memory store now breaks ties on the smaller key
+  too. On the full step 6 population (845,182 events) no set ever
+  reached its cap, so this changed no feature.
+- record() reads stats and the last timestamp in one pipeline, rejects
+  an out-of-order event before writing anything, then writes in one
+  MULTI/EXEC transaction. v1 has one scorer consumer (ADR-003), so no
+  account is written by two processes at once.

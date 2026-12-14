@@ -26,6 +26,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-p pytester"
+markers = [
+    "redis: needs a real Redis server; skipped when REDIS_URL is unset, an error when it is set and unreachable (ADR-014)",
+]
 
 [tool.ruff]
 line-length = 100

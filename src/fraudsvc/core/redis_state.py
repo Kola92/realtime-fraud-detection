@@ -1,0 +1,152 @@
+"""Redis implementation of the StateStore Protocol (ADR-010, ADR-014).
+
+Key layout is DATA_MODEL section 4. Every key carries a prefix, so tests and the demo can share
+a server without touching each other's keys.
+
+Parity with InMemoryStateStore (ADR-007) is the contract:
+
+- Welford's update runs in Python, not in a Lua script. A Lua `math.log` could round differently
+  from Python's, and the parity test compares feature vectors exactly. Floats are written with
+  repr(), which round-trips a float exactly.
+- The 24 hour window is trimmed with the same rule as the in-memory deque: entries with
+  ts <= latest - 24h go.
+- Recency sets evict the lowest (last seen, key) first. Redis orders a sorted set by score, then
+  by member bytes; InMemoryStateStore breaks ties on the key the same way. Ids are ASCII, so byte
+  order and str order agree.
+- Within the 24 hour list, events with the same millisecond come back ordered by txn_id rather
+  than by arrival. Every feature over that list is a count or an integer sum, so order doesn't
+  change any feature.
+
+v1 runs one scorer consumer (ADR-003), so an account is never written by two processes at once.
+record() reads the state it extends in one pipeline and writes it in one MULTI/EXEC transaction.
+The scorer (step 7) drops duplicate deliveries with its dedupe key before record(), so a txn_id is
+recorded at most once.
+"""
+
+from collections.abc import Mapping
+from math import log
+from types import MappingProxyType
+
+import redis
+
+from fraudsvc.core.models import AccountProfile, TransactionEvent
+from fraudsvc.core.state import (
+    MAX_COUNTRIES,
+    MAX_DEVICES,
+    MAX_MERCHANTS,
+    WINDOW_24H_MS,
+    AccountState,
+    LastSeen,
+    OutOfOrderEventError,
+    UnknownAccountError,
+    to_ms,
+)
+
+_PROFILE_FIELDS = (
+    "account_id",
+    "created_at",
+    "home_country",
+    "home_city",
+    "home_lat",
+    "home_lon",
+    "home_tz",
+)
+
+
+def _text(value: bytes | str) -> str:
+    return value.decode() if isinstance(value, bytes) else value
+
+
+def _ms_map(pairs: list[tuple[bytes | str, float]]) -> Mapping[str, int]:
+    return MappingProxyType({_text(member): int(score) for member, score in pairs})
+
+
+class RedisStateStore:
+    def __init__(self, client: redis.Redis, prefix: str = "") -> None:
+        self._r = client
+        self._prefix = prefix
+
+    def _key(self, account_id: str, part: str) -> str:
+        return f"{self._prefix}acct:{account_id}:{part}"
+
+    # ------------------------------------------------------------------ profiles
+
+    def put_profile(self, profile: AccountProfile) -> None:
+        data = profile.model_dump(mode="json")
+        mapping = {
+            name: repr(data[name]) if isinstance(data[name], float) else str(data[name])
+            for name in _PROFILE_FIELDS
+        }
+        self._r.hset(self._key(profile.account_id, "profile"), mapping=mapping)
+
+    def get_profile(self, account_id: str) -> AccountProfile:
+        raw = self._r.hgetall(self._key(account_id, "profile"))
+        if not raw:
+            raise UnknownAccountError(account_id)
+        # Validated on the way back in: whoever can write to Redis must not be trusted (ADR-014).
+        return AccountProfile.model_validate({_text(k): _text(v) for k, v in raw.items()})
+
+    # ------------------------------------------------------------------ state
+
+    def load(self, account_id: str) -> AccountState:
+        pipe = self._r.pipeline(transaction=False)
+        pipe.zrange(self._key(account_id, "txns"), 0, -1, withscores=True)
+        pipe.hmget(self._key(account_id, "stats"), "n", "mean", "m2")
+        pipe.zrange(self._key(account_id, "devices"), 0, -1, withscores=True)
+        pipe.zrange(self._key(account_id, "merchants"), 0, -1, withscores=True)
+        pipe.zrange(self._key(account_id, "countries"), 0, -1, withscores=True)
+        pipe.hmget(self._key(account_id, "last"), "ts", "lat", "lon")
+        txns, (n, mean, m2), devices, merchants, countries, (ts, lat, lon) = pipe.execute()
+        if n is None:
+            return AccountState()
+        return AccountState(
+            txns=tuple(
+                (int(score), int(_text(member).rsplit(":", 1)[1])) for member, score in txns
+            ),
+            n=int(n),
+            mean=float(mean),
+            m2=float(m2),
+            devices=_ms_map(devices),
+            merchants=_ms_map(merchants),
+            countries=_ms_map(countries),
+            last=LastSeen(int(ts), float(lat), float(lon)),
+        )
+
+    def record(self, event: TransactionEvent, amount_ngn_minor: int) -> None:
+        account = event.account_id
+        ts = to_ms(event.occurred_at)
+        read = self._r.pipeline(transaction=False)
+        read.hmget(self._key(account, "stats"), "n", "mean", "m2")
+        read.hget(self._key(account, "last"), "ts")
+        (n, mean, m2), last_ts = read.execute()
+        if last_ts is not None and ts < int(last_ts):
+            raise OutOfOrderEventError(f"{account}: event time moved backwards")
+
+        n = 0 if n is None else int(n)
+        mean = 0.0 if mean is None else float(mean)
+        m2 = 0.0 if m2 is None else float(m2)
+        x = log(amount_ngn_minor)  # Welford, line for line as InMemoryStateStore.record
+        n += 1
+        delta = x - mean
+        mean += delta / n
+        m2 += delta * (x - mean)
+
+        pipe = self._r.pipeline(transaction=True)
+        txns = self._key(account, "txns")
+        pipe.zadd(txns, {f"{event.txn_id}:{amount_ngn_minor}": ts})
+        pipe.zremrangebyscore(txns, "-inf", ts - WINDOW_24H_MS)
+        pipe.hset(self._key(account, "stats"), mapping={"n": n, "mean": repr(mean), "m2": repr(m2)})
+        if event.device_id is not None:
+            self._touch(pipe, self._key(account, "devices"), event.device_id, ts, MAX_DEVICES)
+        self._touch(pipe, self._key(account, "merchants"), event.merchant_id, ts, MAX_MERCHANTS)
+        self._touch(pipe, self._key(account, "countries"), event.geo.country, ts, MAX_COUNTRIES)
+        pipe.hset(
+            self._key(account, "last"),
+            mapping={"ts": ts, "lat": repr(event.geo.lat), "lon": repr(event.geo.lon)},
+        )
+        pipe.execute()
+
+    @staticmethod
+    def _touch(pipe: redis.client.Pipeline, key: str, member: str, ts: int, cap: int) -> None:
+        pipe.zadd(key, {member: ts})
+        pipe.zremrangebyrank(key, 0, -(cap + 1))
