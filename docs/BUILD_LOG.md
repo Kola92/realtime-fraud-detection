@@ -347,3 +347,36 @@ and run the rules, under 1 s to fit and 7 s to score. The prototype
 took about 34 s and 7 s; the sandbox ran slow all session, as Entry 12
 notes. On Windows the script says the peak isn't measured, because
 there is no `resource` module and psutil isn't installed.
+
+## Entry 14: The ablation on test (step 6, ADR-013 D1 and D2)
+
+`evaluation/ablation.py` holds the metrics: one operating point per
+alert column (alerts, alert rate, precision, recall), the OR that makes
+the combined column, the precision ceiling, per-scenario per-event and
+per-instance counts, and the model's average precision.
+`scripts/run_ablation.py` loads the model `train_model.py` saved,
+refuses it if the card's seed or split dates differ from this run,
+recomputes the validation threshold and stops unless it is identical to
+the card's. Only then does it read test. The results are in
+RULES_AND_SCENARIOS section 7 and are the rules-v1 headline.
+
+Choices worth recording:
+
+- Precision with no alerts is "not a number", not 0. A column that
+  never fires has no precision, and 0 would read as "every alert was
+  wrong".
+- Per instance, an instance is caught when any of its own events
+  alerts. An alert on the same account's normal traffic doesn't count.
+- PR-AUC is scikit-learn's average precision: step-wise, with no
+  interpolation between points, which would overstate it.
+
+Eleven new tests in `tests/test_ablation.py`: ten on hand-built arrays
+and one on 50 accounts × 20 days, which checks that the per-scenario
+event counts add up to the headline counts. Mutation checks, each
+failing a test: AND in place of OR, per-instance counts ignoring the
+start split, per-event counts ignoring the event's split, an account's
+normal rows catching its instance, precision 0 with no alerts, no cap
+on the precision ceiling, and caught counting every alert.
+
+Sandbox: 203 tests in 20.73 s. The ablation script takes 56 s, almost
+all of it regenerating and featurising the 6,000 accounts.
