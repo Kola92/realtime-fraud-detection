@@ -172,3 +172,70 @@ What the numbers say:
   mostly New York trips, whose daytime is night in Lagos. In
   scenarios-v1 R007 never fired at all.
 - Travel twins produce no R002 hit at all, which is the point of D4.
+
+## 7. Step 6 ablation on test, rules-v1 headline (ADR-013)
+
+This is the headline table. It is never replaced. Any rule tuning done
+after it is reported as a separate table, labelled as tuned after test
+was viewed once.
+
+Setup: 6,000 accounts, 60 days, seed 42. Test is 14 Feb to 5 Mar 2026:
+281,325 events, 2,937 of them fraud (prevalence 0.0104). The Isolation
+Forest threshold, 0.573152593859, was frozen on validation for a 1.5%
+alert rate before test was read. Produced by `scripts/run_ablation.py`.
+
+**Per event, all of test:**
+
+| Row | Alerts | Alert rate | Precision | Recall |
+|---|---|---|---|---|
+| Rules alone (any HIGH hit) | 1,594 | 0.567% | 90.21% | 48.96% |
+| Model alone (score at or above threshold) | 3,694 | 1.313% | 65.81% | 82.77% |
+| Combined (either) | 3,849 | 1.368% | 63.94% | 83.79% |
+
+- Model PR-AUC (average precision) 0.8278, against a prevalence of
+  0.0104, which is what a random scorer gets. There is no PR-AUC for
+  rules or combined (ADR-013 D1).
+- The model's precision ceiling at its 1.313% test alert rate is
+  0.0104 / 0.01313 = 79.51%. It reaches 65.81%.
+- Fraud events caught: 1,408 by both signals, 1,023 by the model only,
+  30 by the rules only, and 476 by neither.
+- False alerts on legitimate events: rules 156 (10 on twins, 146 on
+  normal traffic), model 1,263 (639 twins, 624 normal), combined 1,388
+  (647 twins, 741 normal).
+
+**Fraud recall per scenario, test.** Per event counts each fraud event
+in test. Per instance counts instances that start in test, caught when
+any of their events alerts.
+
+| Scenario | Instances | Events | Rules event / instance | Model event / instance | Combined event / instance |
+|---|---|---|---|---|---|
+| account_takeover | 127 | 240 | 34.17% / 62.99% | 97.08% / 98.43% | 97.08% / 98.43% |
+| card_testing | 117 | 956 | 51.99% / 100.00% | 88.08% / 100.00% | 88.18% / 100.00% |
+| impossible_travel | 128 | 128 | 100.00% / 100.00% | 96.09% / 96.09% | 100.00% / 100.00% |
+| velocity_burst | 119 | 1,384 | 51.01% / 100.00% | 84.25% / 100.00% | 84.47% / 100.00% |
+| account_drain | 120 | 229 | 10.92% / 15.83% | 29.26% / 41.67% | 38.43% / 52.50% |
+
+**False-positive rate on legitimate twins, test:**
+
+| Twin (of) | Instances | Events | Rules event / instance | Model event / instance | Combined event / instance |
+|---|---|---|---|---|---|
+| legit_traveler (takeover) | 61 | 719 | 0.00% / 0.00% | 30.46% / 91.80% | 30.46% / 91.80% |
+| device_upgrade (takeover) | 62 | 234 | 0.00% / 0.00% | 2.99% / 9.68% | 2.99% / 9.68% |
+| shopping_burst (card testing) | 133 | 517 | 0.77% / 3.01% | 1.16% / 3.76% | 1.93% / 6.77% |
+| long_haul_travel (impossible travel) | 118 | 890 | 0.00% / 0.00% | 38.09% / 88.14% | 38.09% / 88.14% |
+| salary_day (velocity burst) | 124 | 626 | 0.80% / 4.03% | 10.54% / 34.68% | 11.02% / 35.48% |
+| rent_payment (drain) | 133 | 133 | 0.75% / 0.75% | 1.50% / 1.50% | 2.26% / 2.26% |
+
+What the table shows:
+
+- The model finds most of what the rules miss, mainly takeover events
+  (34% to 97%), card testing and velocity bursts beyond the first rule
+  hit. Combined adds only 30 fraud events to the model alone.
+- The model's cost sits on legitimate travel. It alerts on nearly every
+  legitimate trip (92% of legit_traveler and 88% of long_haul_travel
+  instances), where the rules alert on none. Half of its false alerts
+  are on twin events.
+- Account drain is the weakest scenario for every row. Combined catches
+  63 of 120 instances.
+- All of it is synthetic. Real fraud prevalence is far lower than 1%,
+  so these precisions would not hold on real traffic.
