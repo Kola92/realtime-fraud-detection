@@ -267,5 +267,5 @@ whole account labelled with its scenario, MEDIUM rule codes recorded,
 and the Welford leak. The `method="linear"` mutant first survived; a
 test now checks that the threshold is an observed validation score.
 
-Sandbox: 185 tests in 15.9 to 17.1 s over three runs, of which the new
+Sandbox: 185 tests in 15.9 to 17.3 s over three runs, of which the new
 file takes about 3 s.
