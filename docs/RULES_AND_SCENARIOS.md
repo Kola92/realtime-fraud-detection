@@ -106,10 +106,12 @@ Generator notes beyond the section 2 table:
   online at their usual merchants, on their own device.
 - Card payments abroad are GBP in London and USD elsewhere; transfers
   stay NGN.
+- Two-country trips fly out through a connecting airport in a third
+  country and buy one thing there (ADR-012 D4 correction, scenarios-v2).
 
 Measured with `scripts/describe_scenarios.py` (2,000 accounts, 60 days,
-seed 42, rules-v1, scenarios-v1). 284,503 events: 279,202 normal, 2,739
-fraud (0.96 percent) and 2,562 twin. 1,339 normal events were suppressed
+seed 42, rules-v1, scenarios-v2). 284,526 events: 279,224 normal, 2,739
+fraud (0.96 percent) and 2,563 twin. 1,317 normal events were suppressed
 during travel, and 1 impossible-travel account was demoted to clean
 because its window did not fit.
 
@@ -123,7 +125,7 @@ because its window did not fit.
 
 | Twin | Of | Instances | FP per event | FP per instance | Rule hits (any severity) |
 |---|---|---|---|---|---|
-| Legitimate traveler | takeover | 40 | 0% | 0% | R008 7 |
+| Legitimate traveler | takeover | 40 | 0% | 0% | R008 5, R007 3 |
 | New-device upgrade | takeover | 60 | 0% | 0% | R006 2 |
 | Shopping burst | card testing | 108 | 1.4% | 5.6% | R003 6 |
 | Long-haul travel | impossible travel | 108 | 0% | 0% | R008 15 |
@@ -150,7 +152,23 @@ What the numbers say:
   z-score. Tuning belongs to the validation split, not to this table.
 - Takeover's median z-score is 2.1, so most takeovers sit below R004's
   2.5 by design (D3). Half the takeover instances are caught.
-- R007 never fires: no traveler had 3 countries inside 24 hours, because
-  each country gets at least 2 days. R008 fires 22 times on twins, all
-  LOW severity, mostly New York trips whose daytime is night in Lagos.
+- Impossible travel's 100 percent is easy by construction: every
+  instance is one foreign in-person purchase 20 to 90 minutes after a
+  home transaction, more than 1,000 km away. It shows R002 works, not
+  that the rules catch travel fraud in general, and the overall recall
+  must not be read as better than it is.
+- R007 and R008 are not HIGH, so they never flag an event alone, but an
+  analyst would see each hit. On legitimate trips:
+
+| Trip | Instances | R007 per event / per instance | R008 per event / per instance |
+|---|---|---|---|
+| Traveler, one country | 27 | 0 / 0 | 1.3% / 11.1% |
+| Traveler, connecting | 13 | 1.2% / 15.4% | 0.8% / 7.7% |
+| Traveler, all | 40 | 0.6% / 5.0% | 1.0% / 10.0% |
+| Long-haul | 108 | 0 / 0 | 1.9% / 13.9% |
+
+  R007 fires on 2 of 13 connecting trips and on nothing else, fraud
+  included. Thirteen trips make that a rough estimate. R008 hits are
+  mostly New York trips, whose daytime is night in Lagos. In
+  scenarios-v1 R007 never fired at all.
 - Travel twins produce no R002 hit at all, which is the point of D4.
