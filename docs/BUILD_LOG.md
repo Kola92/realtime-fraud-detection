@@ -305,3 +305,45 @@ Sandbox after this commit: 192 tests in 19.6 to 20.4 s over four runs.
 The sandbox was slower this session as a whole: the previous commit's
 185 tests ran in 19.91 s in the same session, against 15.9 to 17.3 s
 the session before. The seven new tests add about 0.3 s.
+
+## Entry 13: Training and freezing the model (step 6, ADR-013 D5)
+
+`scripts/train_model.py` runs the full evaluation population, 6,000
+accounts over 60 days with seed 42, through the harness, fits the
+Isolation Forest on warm train rows, freezes the threshold on
+validation scores and writes the model and its card to `artifacts/`.
+It then loads the model back through the checked loader and confirms
+the validation scores and the threshold come back identical. It prints
+no precision, recall or PR-AUC on any split. Those belong to the
+ablation, once the threshold has matched on both machines.
+
+Numbers from the sandbox, identical on two runs and matching the
+ADR-013 prototype:
+
+| | train | validation | test |
+|---|---|---|---|
+| rows | 421,887 | 141,970 | 281,325 |
+| fraud events | 3,607 | 1,712 | 2,937 |
+| prevalence | 0.0085 | 0.0121 | 0.0104 |
+| cold rows | 30,000 | 0 | 0 |
+
+845,182 rows in all. The fit used 391,887 warm train rows, the 30,000
+cold train rows being the first five events of every account
+(history_n below 5). Threshold 0.573152593859 (12 significant digits). Validation
+alert rate 1.5003% (2,130 rows), test alert rate 1.3131% (3,694 rows).
+The model file's SHA-256 was the same on both runs.
+
+Same-account ties. 34 pairs of events share an account and a
+millisecond. The 50 × 20 and 200 × 20 configurations have none, which
+is why Entry 12 added an order test instead. Ties don't break parity:
+`heapq.merge` keeps each input's own order for equal keys, so tied
+events from one account reach the merged stream in the order the
+per-account path sees them. A tie never straddles a split boundary
+either, because both events have the same time.
+
+Memory and time. Peak resident memory 338 MB (`ru_maxrss`), against
+346 MB for the prototype. Wall clock 56 s: 47 s to generate, featurise
+and run the rules, under 1 s to fit and 7 s to score. The prototype
+took about 34 s and 7 s; the sandbox ran slow all session, as Entry 12
+notes. On Windows the script says the peak isn't measured, because
+there is no `resource` module and psutil isn't installed.
