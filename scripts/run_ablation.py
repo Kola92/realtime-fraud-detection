@@ -9,6 +9,7 @@ This is the rules-v1 headline table. It is never replaced; any later tuning is r
 separate table (ADR-013, order of work).
 """
 
+import hashlib
 import sys
 import time
 from pathlib import Path
@@ -37,6 +38,11 @@ ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
 CONFIG = GeneratorConfig(n_accounts=6000, days=60)
 
 
+def score_sha256(scores: np.ndarray) -> str:
+    """SHA-256 of the float64 scores, little-endian, so two machines can prove bit-identity."""
+    return hashlib.sha256(np.ascontiguousarray(scores, dtype="<f8").tobytes()).hexdigest()
+
+
 def pct(part: int, whole: int) -> str:
     return f"{100 * part / whole:6.2f}%" if whole else "    n/a"
 
@@ -58,6 +64,8 @@ def main() -> None:
     if threshold != card.threshold:
         sys.exit(f"validation threshold {threshold!r} differs from the card's {card.threshold!r}")
     print(f"validation threshold recomputed: {threshold:.12g}, identical to the card")
+    print(f"validation score sha256 {score_sha256(scores[split == Split.VALIDATION])}")
+    print(f"test score sha256       {score_sha256(scores[split == Split.TEST])}")
 
     test = split == Split.TEST
     fraud = scored.is_fraud
@@ -76,13 +84,14 @@ def main() -> None:
     points = {}
     for name, alert in columns.items():
         p = points[name] = operating_point(alert[test], fraud[test])
+        precision = "n/a" if p.alerts == 0 else f"{100 * p.precision:.2f}%"
         print(
             f"  {name:9s} {p.alerts:7d} {100 * p.alert_rate:9.3f}% "
-            f"{100 * p.precision:8.2f}% {100 * p.recall:6.2f}%"
+            f"{precision:>9s} {100 * p.recall:6.2f}%"
         )
 
     ap = average_precision(fraud[test], scores[test])
-    print(f"\nmodel PR-AUC (average precision) {ap:.4f}  vs prevalence {prevalence:.4f}")
+    print(f"\nmodel average precision (AP) {ap:.4f}  vs prevalence {prevalence:.4f}")
     ceiling = precision_ceiling(prevalence, points["model"].alert_rate)
     print(f"model precision ceiling at its test alert rate: {100 * ceiling:.2f}%")
 

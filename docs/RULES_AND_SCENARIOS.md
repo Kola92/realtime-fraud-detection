@@ -51,7 +51,7 @@ too easy.
 - The anomaly threshold is chosen on the validation split for a target
   alert rate (starting point: about 1.5 percent), then frozen.
 - Report on the test split: precision and recall overall, recall per
-  scenario, and PR-AUC.
+  scenario, and the model's average precision (AP).
 - Ablation: rules alone, model alone, combined. Per-scenario recall for
   the model alone shows which patterns it misses, which is the most
   honest and most useful table in the write-up.
@@ -192,9 +192,19 @@ alert rate before test was read. Produced by `scripts/run_ablation.py`.
 | Model alone (score at or above threshold) | 3,694 | 1.313% | 65.81% | 82.77% |
 | Combined (either) | 3,849 | 1.368% | 63.94% | 83.79% |
 
-- Model PR-AUC (average precision) 0.8278, against a prevalence of
-  0.0104, which is what a random scorer gets. There is no PR-AUC for
-  rules or combined (ADR-013 D1).
+All of this is synthetic. The fraud scenarios are built to look
+different from normal traffic, so these numbers say the pipeline works,
+not that it would catch real fraud. Real fraud prevalence is also far
+lower than 1%, so these precisions would not hold on real traffic.
+
+A precision with no alerts is shown as n/a: a signal that never fires
+has no precision.
+
+- Model average precision (AP), scikit-learn's step-wise area under the
+  PR curve, no interpolation: 0.8278, against a prevalence of 0.0104,
+  which is what a random scorer gets. Trapezoidal PR-AUC is a different
+  number and is not reported. There is no AP for rules or combined
+  (ADR-013 D1).
 - The model's precision ceiling at its 1.313% test alert rate is
   0.0104 / 0.01313 = 79.51%. It reaches 65.81%.
 - Fraud events caught: 1,408 by both signals, 1,023 by the model only,
@@ -204,8 +214,11 @@ alert rate before test was read. Produced by `scripts/run_ablation.py`.
   (647 twins, 741 normal).
 
 **Fraud recall per scenario, test.** Per event counts each fraud event
-in test. Per instance counts instances that start in test, caught when
-any of their events alerts.
+in test. Per instance counts an instance in the split it starts in,
+here test, and it is caught if any of its own events alerts, whichever
+split that event falls in. An alert on the same account's normal
+traffic doesn't catch it. One fraud instance crosses the
+validation-to-test boundary, so the rule changes no number here.
 
 | Scenario | Instances | Events | Rules event / instance | Model event / instance | Combined event / instance |
 |---|---|---|---|---|---|
@@ -228,14 +241,48 @@ any of their events alerts.
 
 What the table shows:
 
-- The model finds most of what the rules miss, mainly takeover events
-  (34% to 97%), card testing and velocity bursts beyond the first rule
-  hit. Combined adds only 30 fraud events to the model alone.
-- The model's cost sits on legitimate travel. It alerts on nearly every
-  legitimate trip (92% of legit_traveler and 88% of long_haul_travel
-  instances), where the rules alert on none. Half of its false alerts
-  are on twin events.
-- Account drain is the weakest scenario for every row. Combined catches
-  63 of 120 instances.
-- All of it is synthetic. Real fraud prevalence is far lower than 1%,
-  so these precisions would not hold on real traffic.
+- The model falls into the trap the twins were built to expose:
+  legitimate travel. About half of its false alerts (639 of 1,263) are
+  travel twin events, and it alerts on 92% of legit_traveler and 88% of
+  long_haul_travel instances, where the rules alert on none. Its 97%
+  takeover recall probably comes mostly from the same signal, foreign
+  activity. That is a likely reading, not a measured one; the travel
+  finding below measures the false-alert side on validation.
+- The model alone catches 83% of fraud events and the rules 49%, at
+  66% against 90% precision. The rules add only 30 fraud events the
+  model misses.
+- Account drain is the weakest scenario for every row: 42% of instances
+  for the model, 53% (63 of 120) combined.
+
+### Findings (validation only, `scripts/diagnose_validation.py`)
+
+These come from validation rows, never test, so any rules-v2 or
+baseline change they lead to is not informed by test.
+
+**Drain.** Of 143 validation drain events, the rules catch 6, the model
+38 and either 44; 99 are missed by both. Every missed event has an
+amount z-score below 4, the R005 line (median 2.96, p10 2.34, p90
+3.60), and sits just under the model threshold (median 0.036 below).
+Caught events are barely higher (median z 3.15). All missed events go
+to a new merchant, and 23% come from a new device. By the test written
+into the script before the numbers were read, at least three in four
+missed events below z 4 and below the threshold, the answer is yes: the z-score is
+what limits drain recall, so ADR-013 D6's trigger fires and the
+baseline question goes to a new ADR after step 6. The numbers don't
+say which part of the z-score is at fault. Fraud feeding the baseline
+can only affect an instance's later events, yet first events are
+missed too (51 first, 48 later, median z 3.12 against 2.83). So the
+spread of each account's normal transfer amounts, R005's line and the
+generator's 5 to 15 times drain multiplier are all candidates.
+
+**Travel.** On legitimate validation rows the model alerts on 0.33% of
+domestic rows and 35.07% of foreign rows. Within foreign rows it
+alerts on 47.76% of new-merchant rows against 11.46% of known-merchant
+rows, and on 36.27% of rows 3,000 km or more from home against 22.97%
+at 300 to 1,000 km. Being abroad is the main driver and a new merchant
+abroad makes it worse; distance adds less. Every foreign legitimate row
+is a twin event, and no domestic row is more than 50 km from home, so
+the generator has no ordinary travel. Foreign rows are 824 of 140,258
+legitimate validation rows (0.6%), and to an Isolation Forest anything
+that rare looks anomalous, which is a likely part of why it alerts on
+trips.

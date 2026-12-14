@@ -314,7 +314,7 @@ Isolation Forest on warm train rows, freezes the threshold on
 validation scores and writes the model and its card to `artifacts/`.
 It then loads the model back through the checked loader and confirms
 the validation scores and the threshold come back identical. It prints
-no precision, recall or PR-AUC on any split. Those belong to the
+no precision, recall or average precision on any split. Those belong to the
 ablation, once the threshold has matched on both machines.
 
 Numbers from the sandbox, identical on two runs and matching the
@@ -335,11 +335,20 @@ The model file's SHA-256 was the same on both runs.
 
 Same-account ties. 34 pairs of events share an account and a
 millisecond. The 50 × 20 and 200 × 20 configurations have none, which
-is why Entry 12 added an order test instead. Ties don't break parity:
-`heapq.merge` keeps each input's own order for equal keys, so tied
-events from one account reach the merged stream in the order the
-per-account path sees them. A tie never straddles a split boundary
-either, because both events have the same time.
+is why Entry 12 added an order test instead. Ties don't break parity,
+and no forced-tie test is needed (Chat 2's ruling), for four reasons:
+
+1. All of one account's events reach the global merge as a single
+   input list.
+2. A single input is consumed in its own order, whatever the merge
+   does with ties between inputs.
+3. The harness test already asserts that the merged stream keeps each
+   account's `inject_account(...).events` order.
+4. The step 5 tie test covers normal-before-injected order within that
+   list.
+
+A tie never straddles a split boundary either, because both events
+have the same time.
 
 Memory and time. Peak resident memory 338 MB (`ru_maxrss`), against
 346 MB for the prototype. Wall clock 56 s: 47 s to generate, featurise
@@ -362,13 +371,16 @@ RULES_AND_SCENARIOS section 7 and are the rules-v1 headline.
 
 Choices worth recording:
 
-- Precision with no alerts is "not a number", not 0. A column that
-  never fires has no precision, and 0 would read as "every alert was
-  wrong".
-- Per instance, an instance is caught when any of its own events
-  alerts. An alert on the same account's normal traffic doesn't count.
-- PR-AUC is scikit-learn's average precision: step-wise, with no
-  interpolation between points, which would overstate it.
+- Precision with no alerts is "not a number", not 0, and tables and
+  the script show it as n/a. A column that never fires has no
+  precision, and 0 would read as "every alert was wrong".
+- Per instance, an instance counts in the split it starts in, and it
+  is caught if any of its own events alerts, whichever split that event
+  falls in. An alert on the same account's normal traffic doesn't
+  count.
+- The model's ranking metric is average precision (AP), scikit-learn's
+  step-wise area under the PR curve, no interpolation. It is not
+  called PR-AUC, because trapezoidal PR-AUC is a different number.
 
 Eleven new tests in `tests/test_ablation.py`: ten on hand-built arrays
 and one on 50 accounts × 20 days, which checks that the per-scenario
@@ -380,3 +392,78 @@ on the precision ceiling, and caught counting every alert.
 
 Sandbox: 203 tests in 20.73 s. The ablation script takes 56 s, almost
 all of it regenerating and featurising the 6,000 accounts.
+
+## Entry 15: Diagnosing drain and travel on validation (step 6)
+
+Chat 2 passed the training and ablation commits and asked for one
+read-only diagnosis before step 6 closes, on validation rows only, so
+that any change it leads to is not informed by test.
+`scripts/diagnose_validation.py` loads the frozen model through the
+checked loader, recomputes the threshold, and reads only validation
+rows. It changes nothing in `src/`, the model or the rules.
+
+Score hashes. `train_model.py`, `run_ablation.py` and the new script
+print the SHA-256 of the float64 score array, little-endian, for
+validation and test. If the hashes match on two machines, the scores
+are bit-identical there, which is the claim Entries 13 and 14 make from
+matching printed numbers. Sandbox, all three scripts:
+
+- validation `ced77e7646d8d021…`
+- test `8c0f9067c4cdd682…`
+
+Drain, 143 validation events:
+
+| | Count | amount_zscore median (p10 to p90) |
+|---|---|---|
+| caught by rules | 6 | |
+| caught by model | 38 | |
+| caught by either | 44 | 3.149 (2.635 to 4.082) |
+| missed by both | 99 | 2.964 (2.343 to 3.600) |
+
+- Missed events' model score: median 0.537, p10 0.503, p90 0.567,
+  so a median 0.036 below the 0.573 threshold (p10 0.006, p90 0.070).
+- Missed events: new merchant 100%, new device 23.23%.
+- Missed with z below 4: 99 of 99. With z at or above 4 but history
+  below 10: 0.
+- Missed first drain events of an instance: 51, median z 3.115.
+  Missed later events: 48, median z 2.834.
+
+The test for "clustered", written into the script before the numbers
+were read, is at least three in four missed events below z 4 and below
+the threshold. Every missed event is below the threshold by
+definition, so the z-score share decides it, and the answer is yes.
+ADR-013 D6's trigger fires: drain recall is limited by the z-score.
+The baseline question goes to a new ADR after step 6. Contamination,
+the one effect D6 was about, can only touch an instance's later
+events, but first events are missed as often, so the new ADR has to
+look at the spread of normal transfer amounts, R005's line and the
+generator's drain multiplier too.
+
+Travel, model alert rate on legitimate validation rows:
+
+| Rows | Count | Alerts | Alert rate |
+|---|---|---|---|
+| all legitimate | 140,258 | 750 | 0.53% |
+| domestic | 139,434 | 461 | 0.33% |
+| foreign | 824 | 289 | 35.07% |
+| foreign, known merchant | 288 | 33 | 11.46% |
+| foreign, new merchant | 536 | 256 | 47.76% |
+| foreign, 300 to 1,000 km from home | 74 | 17 | 22.97% |
+| foreign, 3,000 km or more | 750 | 272 | 36.27% |
+
+The 0 to 300 km and 1,000 to 3,000 km foreign bands are empty, every
+foreign legitimate row is a twin event, and no domestic row is more
+than 50 km from home. Being abroad drives the alerts, a new merchant
+abroad roughly quadruples the rate, and distance adds less.
+
+Both findings are in RULES_AND_SCENARIOS section 7 under Findings, and
+the section now leads with the travel trap, not the 97% takeover
+recall. Its other wording fixes, from Chat 2's review: n/a for a
+precision with no alerts, the "whichever split" rule for per-instance
+counts, AP in place of PR-AUC, and the synthetic caveat next to the
+headline table. The two docstrings in `src/fraudsvc/evaluation/ablation.py`
+that say PR-AUC are left alone, because this commit changes nothing in
+`src/`.
+
+Sandbox: 203 tests in 17.02 s. Each of the three scripts takes about
+45 s.
