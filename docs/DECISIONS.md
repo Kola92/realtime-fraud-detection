@@ -507,3 +507,444 @@ traffic during travel has travelers shopping in Lagos and London in the
 same hour. Reporting only per-event recall understates burst detection,
 and lumping echo hits in with twin false positives blames R002 for a cost
 the fraud itself caused.
+
+---
+
+## ADR-013: Isolation Forest training, time split and ablation
+
+**Status:** Accepted
+
+**Problem solved:** Step 6 trains the Isolation Forest of ADR-005 and
+measures it against the rules, alone and combined. The evaluation plan
+(RULES_AND_SCENARIOS section 3) left open how PR-AUC applies to a rule
+engine with no score, what "combined" means, where the time split falls,
+how many accounts give per-scenario recall that means something, how the
+model is fitted and frozen, and whether fraud in the Welford baseline
+(ADR-012 D6) needs fixing first. The six decisions below settle these.
+The 6,000-account figures come from a sandbox prototype that was not
+committed; it fitted the model only to measure memory, time and the
+threshold, and computed no precision, recall or PR-AUC.
+
+### Before the decisions: the D6 baseline measurement (ADR-012 D6)
+
+Question: fraud events fold into each account's Welford mean and
+variance of ln(amount). How much does that distort the amount z-score?
+
+Method: no change to the repo. A scratch script ran the 2,000-account
+stream three times with the same rules:
+
+- **A, as built:** every event updates the baseline.
+- **B, oracle:** fraud events never touch the baseline. This uses truth
+  labels, so it isn't deployable; it is the upper bound.
+- **C, deployable:** events the rules flag HIGH never touch the
+  baseline.
+
+| Scenario | A per-event / per-instance | B | C |
+|---|---|---|---|
+| account_drain | 7.4% / 13.2% (median z 3.0) | 11.4% / 14.0% (z 3.3) | 11.4% / 14.0% (z 3.1) |
+| account_takeover | 27.5% / 53.3% | 28.4% / 53.3% | 28.4% / 53.3% |
+| card_testing | 51.1% / 100% | same | same |
+| impossible_travel | 100% / 100% | same | same |
+| velocity_burst | 50.7% / 100% | same | same |
+
+Legitimate events (normal plus twin) flagged HIGH:
+
+| Group | Events | A | B | C |
+|---|---|---|---|---|
+| Accounts never defrauded | 200,602 | 44 | 44 | 46 |
+| Before the account's first fraud event | 44,918 | 6 | 6 | 6 |
+| Post-first-fraud 24 h | 1,380 | 111 | 111 | 111 |
+| More than 24 h after the first fraud event | 34,887 | 2 | 2 | 2 |
+
+"Post-first-fraud 24 h" starts at the account's first fraud event. It is
+not step 5's echo window, which starts when the fraud instance ends and
+holds 1,394 events. Both are correct; they measure different windows.
+
+- On the 36,267 legitimate events after fraud, z moves by a median of
+  -0.01. The 10th and 90th percentiles are -0.12 and +0.12.
+- At the end of the period, the baseline mean on fraud accounts shifts
+  by a median of +0.02 ln units (max +0.43). Card testing pulls it down
+  by 0.13, because its probes are tiny amounts.
+- **Conclusion:** contamination does not change a single false positive
+  on legitimate traffic. Its only real cost is inside drain itself:
+  earlier drain transfers raise the baseline for the later ones.
+  Removing fraud from the baseline lifts drain per-event recall by 4
+  points, but per-instance recall by only one instance (18 to 19 of
+  136). Total flagged events: A 1,442, B 1,455, C 1,457.
+
+---
+
+### D1. PR-AUC applies to the model only
+
+**Decision:** the ablation table reports precision and recall for all
+three rows (rules alone, model alone, combined), and PR-AUC for the
+model alone. Recall is reported per scenario, per event and per
+instance, as in step 5.
+
+Wherever PR-AUC is reported, the test split's fraud prevalence sits next
+to it, because a random scorer's PR-AUC equals the prevalence. At 6,000
+accounts the test split holds 2,937 fraud events out of 281,325, a
+prevalence of 0.0104.
+
+- **Problem solved:** the rule engine outputs flagged or not flagged,
+  with no score. It gives one precision and recall point, not a curve,
+  so a PR-AUC for rules would be invented. Next to the prevalence, a
+  model PR-AUC shows how far it is above chance.
+- **Traded away:** the three rows can't be compared on a single summary
+  number. The comparison happens at the operating point.
+- **What breaks if changed:** a PR-AUC for rules or for combined would
+  need a made-up score, such as a count of rule hits, which ADR-005
+  rejects. A PR-AUC printed without the prevalence can't be judged.
+
+Precision ceiling: the model's precision on test can't exceed test
+prevalence divided by its test alert rate. At exactly 1.5% that is
+0.0104 / 0.015, about 70%. The write-up states the ceiling computed from
+the measured test alert rate.
+
+### D2. Combined means flagged if either signal flags
+
+**Decision:** combined = (any HIGH rule hit) OR (anomaly score at or
+above the frozen threshold). The two are never blended into one number.
+
+- **Problem solved:** this follows ADR-005. Each alert keeps the reason
+  it fired: rule codes, or an anomaly score.
+- **Traded away:** OR can only add alerts. So combined recall is at
+  least the better of the two, and the alert rate is at least the higher
+  of the two. Combined precision has no fixed bound. It usually falls
+  below rules alone, because the model's alerts are less precise. We
+  report the measured number.
+- **What breaks if changed:** a weighted blend hides which signal fired
+  and kills explainability. AND would drop every fraud only one signal
+  sees.
+
+### D3. Split by event time: train days 0 to 30, validation 30 to 40, test 40 to 60
+
+**Decision:**
+
+- **Train:** 5 Jan to 3 Feb 2026.
+- **Validation:** 4 Feb to 13 Feb.
+- **Test:** 14 Feb to 5 Mar.
+
+Boundaries are at 00:00 UTC. Features are computed for each account over
+its whole stream in event-time order, so account state carries across
+each boundary as it would in a live system. The split only decides which
+rows are used to fit, to set the threshold and to report.
+
+- Per-event metrics use each event's own time.
+- Per-instance metrics assign an instance to the split where it starts.
+
+An instance that starts in validation and ends in test counts toward
+test's per-event metrics but not its per-instance metrics. At 6,000
+accounts:
+
+- 46 instances cross the validation-to-test boundary, 1 of them fraud.
+- 42 instances cross the train-to-validation boundary, 1 of them fraud.
+
+**Problem solved:**
+- Train holds the 7-day warm-up plus enough normal traffic to fit on.
+- Test gets the last third, the largest window that does not starve
+  train.
+- Validation needs only enough rows to place a 1.5% quantile: it has
+  141,970 rows at 6,000 accounts.
+
+**Traded away:**
+- Validation is short, so rule tuning there (after the ablation) sees 57
+  to 72 instances per fraud scenario at 6,000 accounts.
+- Equal thirds would give validation more but leave train with less
+  normal traffic, and train fraud counts don't matter to an unsupervised
+  fit.
+
+**What breaks if changed:**
+- A random split leaks account state across the boundary.
+- Recomputing features separately inside each split restarts every
+  account cold at the boundary. That makes z-scores and the new-device
+  and new-merchant flags wrong at the start of validation and test.
+
+### D4. Evaluate on 6,000 accounts, one account at a time
+
+**Decision:** the step 6 evaluation runs on
+`GeneratorConfig(n_accounts=6000, days=60)`, seed 42. ADR-009 means
+accounts 0 to 1,999 are identical to the 2,000-account run.
+
+**How the run is built.** The evaluation scores one account at a time
+and never builds the merged global stream. For each account it does the
+following:
+1. Generate the account's normal events and inject its instance
+   (`inject_account`).
+2. Run `FeatureExtractor` and `evaluate_rules` on a fresh state store.
+3. Write its rows straight into preallocated arrays (grown if a run ever
+   needs more rows).
+4. Drop the account's events.
+
+Only these are kept:
+- the feature matrix (845,182 × 21 float64, about 142 MB);
+- a per-row event time (int64 ms);
+- an account index (int32);
+- the rule flag and HIGH rule codes;
+- each row's truth key.
+
+Rows are never sorted globally, because the split assignment doesn't
+need it.
+
+This gives exactly the same rows as the merged stream. Feature state is
+keyed by account, and rules read only the event, the profile and that
+account's features. Nothing in features or rules depends on another
+account.
+
+Instances per split at 6,000 accounts, by start time:
+
+| Scenario | Train | Val | Test |
+|---|---|---|---|
+| account_drain | 145 | 70 | 120 |
+| account_takeover | 134 | 72 | 127 |
+| card_testing | 136 | 65 | 117 |
+| impossible_travel | 129 | 57 | 128 |
+| velocity_burst | 148 | 72 | 119 |
+| device_upgrade (twin) | 63 | 40 | 62 |
+| legit_traveler (twin) | 74 | 28 | 61 |
+| long_haul_travel (twin) | 139 | 78 | 118 |
+| rent_payment (twin) | 142 | 55 | 133 |
+| salary_day (twin) | 144 | 59 | 124 |
+| shopping_burst (twin) | 153 | 62 | 133 |
+
+Rows and fraud events per split at 6,000 accounts:
+
+| Split | Rows | Fraud events | Prevalence |
+|---|---|---|---|
+| Train | 421,887 | 3,607 | 0.0085 |
+| Validation | 141,970 | 1,712 | 0.0121 |
+| Test | 281,325 | 2,937 | 0.0104 |
+
+At 2,000 accounts the test window would hold only 34 to 48 instances per
+fraud scenario:
+
+| Scenario | Train | Val | Test |
+|---|---|---|---|
+| account_drain | 61 | 33 | 42 |
+| account_takeover | 42 | 23 | 42 |
+| card_testing | 54 | 22 | 34 |
+| impossible_travel | 40 | 19 | 48 |
+| velocity_burst | 54 | 22 | 34 |
+
+**Problem solved:**
+- Per-scenario recall on 34 instances has a 95% interval of about plus
+  or minus 17 points at 50% recall. On 117 to 128 instances it is about
+  plus or minus 9.
+- Scoring one account at a time keeps memory low on a bank-managed
+  laptop. The first draft held all 845,182 events and peaked at about
+  1.8 GB.
+- **Sandbox prototype, measured:** peak resident memory was 346 MB for
+  the whole run, including scikit-learn, the fit and the scoring,
+  against the 500 MB target.
+  - Memory per stage: imports 44 MB, population 64 MB, features done 211
+    MB, scikit-learn loaded 292 MB, fit matrix built 343 MB, peak 346
+    MB.
+  - This is the process's maximum resident set size (`ru_maxrss`), the
+    same number `/usr/bin/time -v` reports. That tool isn't installed in
+    the sandbox.
+
+**Traded away:**
+- There are two code paths that must agree: per-account for the
+  evaluation, and the merged stream used by the step 5 scripts and
+  tests. A parity test covers them (below).
+- The run takes minutes, not seconds. In the sandbox, generation,
+  features and rules took about 34 s, plus about 7 s for the model. The
+  laptop will be slower.
+
+**What breaks if changed:**
+- At 2,000 accounts the per-scenario table is mostly noise, and
+  differences between rows of the ablation would not be real.
+- Going back to the merged stream brings back the 1.8 GB peak.
+
+**Parity test (required):**
+- On 50 accounts and 20 days, the per-account path and the merged-stream
+  path must produce identical feature matrices and identical rule
+  verdicts, row for row, after both are sorted by `(occurred_at,
+  txn_id)`. In the sandbox prototype: 2,201 rows, all identical.
+- **Mutation check, and why it differs from Chat 2's suggestion.** Chat
+  2 suggested reusing one store without resetting it between accounts.
+  That mutant **survives**: the store is keyed by account id, so a
+  shared store still gives each account its own state. Running it left
+  the output identical.
+- The test's mutant instead carries the previous account's Welford
+  count, mean and M2 into the next account. That is a real cross-account
+  leak, and it fails both the feature and the verdict comparison.
+
+**Test speed (Chat 2's ruling):**
+- The whole suite must stay under 30 s on the laptop, and the laptop
+  time is reported at every step. If a step goes over, the first fix is
+  a module-scoped fixture, not skipping or shrinking tests.
+- New step 6 tests use at most 200 accounts and 20 days, with a
+  module-scoped fixture for any generated stream.
+- The 6,000-account run lives only in the evaluation script, never in
+  pytest.
+
+**Laptop check:** the Git Bash block for the evaluation script reports
+the wall-clock time and, before the run, the laptop's memory with:
+
+```bash
+systeminfo | grep -E "Total Physical Memory|Available Physical Memory"
+```
+
+### D5. Isolation Forest setup
+
+**Decision: fixed hyperparameters, no search.**
+- scikit-learn's `IsolationForest` with `n_estimators=200`,
+  `max_samples=256` and `random_state=seed`. Every other setting is left
+  as scikit-learn ships it, and `contamination` is not used.
+- 200 trees is double the default of 100, chosen to reduce score noise
+  at a threshold this far in the tail. The cost is negligible: in the
+  prototype the fit took 0.7 s against 0.3 s for 100 trees, and scoring
+  all 845,182 rows took about 3.4 s.
+- `max_samples=256` is what the default (`"auto"`, meaning `min(256,
+  n_samples)`) gives at this size. It is written out explicitly.
+- The setup is never called "defaults", in this ADR or in the ablation
+  write-up.
+
+**Fit only on warm rows.**
+- The model fits on training rows with `history_n >= 5`
+  (`MIN_HISTORY_FOR_ZSCORE`). It scores every validation and test row.
+- This filters on a feature, not a label, so the hidden fraud in train
+  stays in the fit.
+- At 6,000 accounts the filter removes 30,000 of 421,887 training rows
+  (7.1%, exactly each account's first 5 events), leaving 391,887.
+- Measured new-device rate on legitimate rows at 6,000 accounts:
+
+  | Rows with history_n of | New-device rate |
+  |---|---|
+  | 0 to 4 | 20.78% |
+  | 5 to 9 | 2.45% |
+  | 10 to 49 | 0.37% |
+  | 50 (the cap) | 0.03% |
+
+**Fit matrix type.**
+- The fit matrix is copied into a float32 array, in chunks of 50,000
+  rows.
+- scikit-learn's trees convert their input to float32 anyway, so this
+  changes no result. The prototype's threshold was identical to the
+  float64 path to 12 significant digits.
+- It avoids a 66 MB float64 copy.
+
+**Score and threshold:**
+- Anomaly score = `-score_samples(x)`, computed in chunks of 50,000
+  rows.
+- The threshold is `np.quantile(val_scores, 0.985, method="higher")`.
+- An event is a model alert when `score >= threshold`.
+- The threshold is frozen before the test split is read.
+
+**Test alert rate.** The evaluation prints the alert rate the frozen
+threshold produces on test, next to the 1.5% it was set for on
+validation. A large drift is a finding to report, not something to fix.
+The prototype's test alert rate (1.31%) was seen before approval. The
+1.5% validation target and the frozen-threshold rule were fixed before
+that number existed and are not adjusted because of it.
+
+**Determinism.**
+- The score and threshold are identical given the scikit-learn and numpy
+  versions pinned in `requirements.lock` (scikit-learn 1.9.1, numpy
+  2.5.3).
+- Proof: the frozen threshold is printed to 12 significant digits
+  (`f"{threshold:.12g}"`), and the sandbox and the laptop must match
+  digit for digit.
+
+**Model file security.**
+- The model is saved with joblib to `artifacts/`, which is added to
+  `.gitignore` in the same commit as the code that writes it.
+- Next to it goes a JSON sidecar holding:
+  - the model file's SHA-256;
+  - `FEATURE_SCHEMA_HASH`;
+  - the threshold;
+  - the seed;
+  - the split dates;
+  - the scikit-learn and numpy versions.
+- Loading follows this order:
+  1. Check the file's SHA-256 against the sidecar **before** calling
+     `joblib.load`.
+  2. Check `FEATURE_SCHEMA_HASH` against the running code.
+  3. Refuse on any mismatch (fail closed).
+- joblib loading runs arbitrary code. So the loader only opens a file
+  this script produced on the same machine, and never a model file that
+  was downloaded or received from anyone.
+- The sidecar check catches a stale or swapped file. It is not
+  protection against someone who can write to that folder, because they
+  could rewrite the sidecar too.
+
+**Required tests (small configs):**
+- The fit matrix contains no row with `history_n < 5`. Mutation-checked
+  by removing the filter.
+- Threshold boundary: a score exactly at the threshold alerts, and the
+  next float below it (`np.nextafter`) does not.
+- The loader refuses a model file whose SHA-256 or schema hash doesn't
+  match.
+
+**Problem solved:**
+- This follows ADR-005: the model sees features, never rule outputs.
+- The fit distribution matches the scoring distribution. Validation and
+  test hold 0 rows with `history_n < 5` at 6,000 accounts, because every
+  account's first 5 events fall in train.
+- Trees don't need scaling.
+- Pinned versions make the threshold reproducible.
+- Freezing the threshold before test keeps the test split untouched.
+
+**Traded away:**
+- No hyperparameter search in step 6. These fixed settings are the
+  baseline the ablation measures.
+- A model refit costs a full feature pass.
+- A cold-start event in a later split would be scored by a model that
+  never saw cold rows, so it would tend to score as anomalous. The
+  evaluation reports how many test rows have `history_n < 5`. In this
+  setup that is 0, because every account's first 5 events fall in train.
+  A future change to account creation dates would change it.
+
+**What breaks if changed:**
+- Fitting with labels turns this into a supervised model and contradicts
+  the plan.
+- Choosing the threshold on test inflates every test number.
+- Committing a binary model ties the repo to one scikit-learn version's
+  pickle format, and puts a file that runs code on load into the repo.
+- Fitting on cold rows teaches the model that a new device and a new
+  merchant are ordinary. That dilutes exactly the takeover signal the
+  model should find.
+
+### D6. Leave the baseline as built (closes ADR-012 D6)
+
+**Decision:** no change. Fraud and flagged events keep feeding the
+Welford baseline. Revisit only if the ablation shows the model's drain
+recall is limited by the z-score.
+
+- **Problem solved:** the measurement above shows no false-positive
+  change on legitimate traffic. The one gain from excluding flagged
+  events is a single drain instance, which costs 2 extra false
+  positives.
+- **Traded away:** drain per-event recall stays 4 points lower than it
+  could be.
+- **What breaks if changed:** skipping flagged events makes the model's
+  input depend on the rule verdict. The model then indirectly sees rule
+  outputs, which breaks ADR-005's separation and muddies the ablation.
+  Skipping by truth is impossible in production.
+
+---
+
+### Order of work
+
+1. **First commit, docs only:** this ADR, plus the BUILD_LOG Entry 11
+   append (the sandbox and laptop timing table, the per-file breakdown
+   and Chat 2's test-speed ruling). Noreply author, no exclamation marks
+   in the message.
+2. **Evaluation harness:**
+   - per-account scoring, the split assignment and the parity test;
+   - `artifacts/` added to `.gitignore`;
+   - tests for "threshold chosen before test is read", the warm-row
+     filter, the threshold boundary and the loader's hash check.
+3. **Train and freeze.** Print the threshold to 12 significant digits
+   for the sandbox-versus-laptop match.
+4. **Run the ablation on test**, and add the per-scenario table to the
+   docs.
+
+**The rules-v1 ablation table is the headline result and is never
+replaced.** Rule threshold tuning on validation comes after it. Any
+rules-v2 tuned that way is reported on test as a separate table labelled
+"tuned after test was viewed once". It never overwrites the headline.
+
+Each step is checked on the laptop, with the suite time reported
+against the 30 s budget.
