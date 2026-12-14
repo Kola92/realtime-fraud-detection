@@ -148,6 +148,31 @@ def test_draw_frequencies_match_the_configured_rates():
     assert abs(counts[None] / n - 0.44) < 0.01
 
 
+def test_category_shares_over_200k_accounts_match_targets():
+    """The real path: one fresh stream per account from injection_seeds, first draw only.
+    Every share, clean included, within 0.3 percentage points of its target."""
+    config = GeneratorConfig(n_accounts=200_000, days=60)
+    counts = Counter(draw_scenario(np.random.default_rng(s)) for s in injection_seeds(config))
+    fraud, twin, half = 0.056, 0.056, 0.028  # ADR-012 D1, written out so a bad constant fails
+    targets = {
+        Scenario.ACCOUNT_TAKEOVER: fraud,
+        Scenario.CARD_TESTING: fraud,
+        Scenario.IMPOSSIBLE_TRAVEL: fraud,
+        Scenario.VELOCITY_BURST: fraud,
+        Scenario.ACCOUNT_DRAIN: fraud,
+        Scenario.LEGIT_TRAVELER: half,
+        Scenario.DEVICE_UPGRADE: half,
+        Scenario.SHOPPING_BURST: twin,
+        Scenario.LONG_HAUL_TRAVEL: twin,
+        Scenario.SALARY_DAY: twin,
+        Scenario.RENT_PAYMENT: twin,
+        None: 0.44,
+    }
+    assert sum(counts.values()) == config.n_accounts
+    for category, p in targets.items():
+        assert abs(counts[category] / config.n_accounts - p) < 0.003, category
+
+
 def test_every_scenario_is_produced(traffic):
     produced = {i.scenario for i in traffic.instances.values()}
     assert produced == set(Scenario)

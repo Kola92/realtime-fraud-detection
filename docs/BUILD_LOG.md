@@ -117,10 +117,11 @@ subset, there is one truth entry per injected event, no legitimate pair
 of events implies a plane faster than 700 km/h, and nothing under core/,
 scorer/ or api/ can import the labels, directly or transitively. As in
 Entry 9, every one of those tests was checked by breaking the code on
-purpose (no suppression, flat 6 hour gap, injected events winning
-timestamp ties, a label import in core, attacker using the owner's phone,
-no warm-up, one dropped label). Two mutants survived the first version
-of the tests; both tests were fixed.
+purpose, eight mutations in all (no suppression, flat 6 hour gap,
+injected events winning timestamp ties, a label import in core, attacker
+using the owner's phone, no 7-day warm-up, no 10-event warm-up, one
+dropped label). Two mutants survived the first version of the tests;
+both tests were fixed.
 
 A lint lesson: the `# noqa: DTZ001` in test_models.py was not dead.
 ruff 0.16.10, the version in requirements.lock, enables the DTZ rules by
@@ -135,3 +136,45 @@ caught per instance every time; takeover half the time; drain only 13
 percent, because a drain transfer's z-score sits around 3 against
 R005's 4. That is the most useful finding so far, and it goes to step 6
 along with how much fraud contaminates the baseline.
+
+## Entry 11: Closing the step 5 review
+
+Chat 2 reviewed step 5 and gated it NEEDS WORK on three items.
+
+The category draw. In the default run drain had 136 accounts against
+112 expected (+2.33 standard deviations) and the traveler 40 against 56
+(-2.17), and the two sit next to each other in the probability list, so
+a boundary bug was a fair suspicion. A new test draws the category for
+200,000 accounts through the real path (one fresh stream per account
+from injection_seeds) and checks every share, clean included, against
+targets written out in the test, within 0.3 percentage points. It
+passes. At 200,000 draws drain is 0.12 points below its target and the
+traveler is on it, the opposite of a boundary bug. A chi-square test of
+the 2,000-account draw gives p = 0.42, and of the 200,000 draw p = 0.12.
+The default run's drain and traveler counts are binomial noise. The
+draw is numpy's choice, which searches a cumulative sum, so there is no
+hand-written boundary to get wrong. A first version of the test read
+its targets from the constant it was checking, so a mutation that moved
+0.4 points from traveler to drain passed; the targets are now literal.
+
+R007. D4 promised R007 a measurable false-positive rate and did not
+deliver one, because no trip reached 3 countries in 24 hours. Two-country
+trips now connect through a third country with one airport purchase
+(ADR-012 D4 correction, scenarios-v2). R007 now fires on 2 of 13
+connecting trips and on nothing else, and R002 still never fires on
+legitimate travel. describe_scenarios.py reports R002, R007 and R008 on
+travel twins, split by one-country and connecting trips.
+
+Ruff. Row 17 of the mistakes file records that a needed noqa was called
+dead after a check on the wrong ruff version. pyproject.toml now pins
+`[tool.ruff.lint] select` to exactly the 413 rules ruff 0.16.10 enables
+by default, so 0.16.10 and 0.17.7 now run the same rule set, and both
+flag a naive datetime as DTZ001.
+
+Mutation checks on the new tests, six in all: no connection, a
+connection with no flight time, drain taking 0.4 points of the
+traveler's share, a trip connecting to Accra, R007's threshold raised
+to 4, and the longest connection picked instead of the shortest. All
+six fail a test. Commits from step 5 on use the GitHub noreply address
+for the author email; the ten earlier commits keep the old one and are
+not rewritten.

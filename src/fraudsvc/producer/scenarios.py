@@ -43,9 +43,9 @@ from fraudsvc.producer.traffic import (
 )
 from fraudsvc.producer.truth import Scenario
 
-SCENARIOS_VERSION = "scenarios-v1"
+SCENARIOS_VERSION = "scenarios-v2"
 
-# --- scenarios-v1 constants. Changing any of these means a new SCENARIOS_VERSION. ---
+# --- scenarios-v2 constants. Changing any of these means a new SCENARIOS_VERSION. ---
 # Account takeover: 1 to 3 events, 2.5 to 8 times typical, 20% from a distant Nigerian city.
 TAKEOVER_EVENTS = (1, 3)
 TAKEOVER_MULTIPLIER = (2.5, 8.0)
@@ -74,6 +74,9 @@ DRAIN_OWNER_DEVICE_SHARE = 0.50
 TRAVELER_DAYS = (2, 5)
 TRAVELER_TWO_COUNTRY_SHARE = 0.25
 TRAVELER_SETTLE_HOURS = (1.0, 12.0)
+# Two-country trips fly out through a connecting airport and buy one thing there, so the home
+# country, the connection and the first destination can all fall inside 24 h (D4 correction).
+CONNECTION_LAYOVER_HOURS = (0.25, 1.5)  # arrival at the connection to the airport purchase
 TRIP_CHANNEL_WEIGHTS = (0.60, 0.30, 0.10)  # card_present, card_online, transfer
 # New-device upgrade: 2 to 5 online events on a new device at home over the next 3 days.
 UPGRADE_EVENTS = (2, 5)
@@ -95,8 +98,9 @@ RENT_MULTIPLIER = (4.0, 6.0)
 FLIGHT_KMH = 700.0
 FLIGHT_OVERHEAD = timedelta(hours=2)
 OWNER_SECOND_DEVICE_SHARE = 0.15  # matches the normal generator's 85/15 device split
-# --- end of scenarios-v1 constants ---
+# --- end of scenarios-v2 constants ---
 
+ACCRA = next(c for c in FOREIGN_CITIES if c.name == "Accra")
 HOME_DEVICE_FMT = "dev_{:08x}"
 
 
@@ -504,7 +508,25 @@ class _Leg:
     city: City
     gap: timedelta  # minimum time from the last event at the previous place
     settle: timedelta  # extra time before the first event at this city
-    days: int
+    days: int  # 0 for a connection: one airport purchase, then fly on
+
+
+def _connection_event(
+    ctx: OwnerContext, rng: np.random.Generator, at: datetime, city: City
+) -> TransactionEvent:
+    """One in-person purchase at an airport shop during a layover."""
+    hp = ctx.hp
+    return _event(
+        rng, ctx, at, Channel.CARD_PRESENT, _ordinary_ngn(hp, Channel.CARD_PRESENT, rng),
+        card_currency(city), _foreign_merchants(hp, rng, 1)[0], _geo(city, rng), None, None,
+    )  # fmt: skip
+
+
+def connection_city(home: City, first: City, second: City) -> City:
+    """The foreign city, other than the two destinations, that makes the shortest route from
+    home to the first destination."""
+    options = [c for c in FOREIGN_CITIES if c not in (first, second)]
+    return min(options, key=lambda c: _distance_km(home, c) + _distance_km(c, first))
 
 
 def _build_trip(
@@ -529,6 +551,10 @@ def _build_trip(
     previous = anchor.occurred_at
     for leg in legs:
         first = previous + leg.gap + leg.settle
+        if leg.days == 0:
+            events.append(_connection_event(ctx, rng, first, leg.city))
+            previous = first
+            continue
         leg_end = first + timedelta(days=leg.days)
         times = [first]
         tz = ZoneInfo(leg.city.tz)
@@ -554,13 +580,20 @@ def _build_trip(
 def build_legit_traveler(
     ctx: OwnerContext, window: Window, rng: np.random.Generator
 ) -> Instance | None:
-    """Twin of takeover: foreign geography, but the owner's own device and normal amounts."""
+    """Twin of takeover: foreign geography, but the owner's own device and normal amounts.
+    A two-country trip flies out through a connecting airport and buys one thing there."""
     first_city = FOREIGN_CITIES[int(rng.integers(0, len(FOREIGN_CITIES)))]
     cities = [first_city]
+    legs, previous = [], ctx.home
     if rng.random() < TRAVELER_TWO_COUNTRY_SHARE:
         others = [c for c in FOREIGN_CITIES if c != first_city]
         cities.append(others[int(rng.integers(0, len(others)))])
-    legs, previous = [], ctx.home
+        if cities[0] == ACCRA:  # a short hop from Nigeria: fly there last, not via a third country
+            cities.reverse()
+        hub = connection_city(ctx.home, cities[0], cities[1])
+        layover = timedelta(seconds=round(_uniform(rng, CONNECTION_LAYOVER_HOURS) * 3600))
+        legs.append(_Leg(hub, flight_gap(_distance_km(previous, hub)), layover, 0))
+        previous = hub
     for city in cities:
         settle = timedelta(seconds=round(_uniform(rng, TRAVELER_SETTLE_HOURS) * 3600))
         gap = flight_gap(_distance_km(previous, city))

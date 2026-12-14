@@ -7,16 +7,20 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
+from fraudsvc.core.features import FeatureExtractor
 from fraudsvc.core.fx import to_ngn_minor
 from fraudsvc.core.geo import FOREIGN_CITIES, NIGERIAN_CITIES, haversine_km
 from fraudsvc.core.models import Channel, Currency
-from fraudsvc.producer.injection import warmup_window
+from fraudsvc.core.rules import evaluate_rules
+from fraudsvc.core.state import InMemoryStateStore
+from fraudsvc.producer.injection import merge_account, warmup_window
 from fraudsvc.producer.population import DOC_IPS, GeneratorConfig, build_population
 from fraudsvc.producer.scenarios import (
     BUILDERS,
     LONG_HAUL_MIN_GAP,
     OwnerContext,
     card_currency,
+    connection_city,
     flight_gap,
     long_haul_gap,
     typical_ngn,
@@ -181,9 +185,67 @@ def test_legit_traveler(owners):
             assert e.geo.country != "NG"
             if e.channel is not Channel.TRANSFER:
                 assert e.currency is card_currency(CITIES[e.geo.city])
-        countries.add(len({e.geo.country for e in inst.events}))
+        visited = [e.geo.country for e in inst.events]
+        countries.add(len(set(visited)))
+        if len(set(visited)) > 1:
+            assert_connection(ctx, inst)
         assert_trip_speeds(ctx, inst, flight_gap)
-    assert countries <= {1, 2}
+    assert countries == {1, 3}  # one country, or two plus the connecting airport
+
+
+def assert_connection(ctx, inst):
+    """A two-country trip opens with one in-person airport purchase in a third country, on the
+    shortest route to the first destination (ADR-012 D4 correction)."""
+    stop, *rest = inst.events
+    assert stop.channel is Channel.CARD_PRESENT
+    assert stop.currency is card_currency(CITIES[stop.geo.city])
+    assert stop.merchant_id not in {m.merchant_id for m in ctx.hp.card_merchants}
+    assert all(e.geo.country != stop.geo.country for e in rest)
+    destinations = list(dict.fromkeys(e.geo.city for e in rest))
+    assert len(destinations) == 2 and destinations[0] != "Accra"
+    hub = connection_city(ctx.home, CITIES[destinations[0]], CITIES[destinations[1]])
+    assert stop.geo.city == hub.name
+
+
+def test_two_country_trips_never_fly_to_accra_first(owners):
+    """Accra is a short hop from Nigeria, so a trip that includes it visits it last."""
+    seen = 0
+    for k in range(300):
+        ctx, window = owners[k % len(owners)]
+        inst = BUILDERS[Scenario.LEGIT_TRAVELER](ctx, window, np.random.default_rng(5000 + k))
+        if inst is not None and len({e.geo.country for e in inst.events}) == 3:
+            assert_connection(ctx, inst)
+            seen += any(e.geo.city == "Accra" for e in inst.events[1:])
+    assert seen >= 5
+
+
+def rule_codes_on_instance(ctx, inst):
+    """Score the owner's whole stream (home traffic minus suppressed, plus the trip) and return
+    the rule codes hit on each trip event."""
+    after, until = inst.suppress[0]
+    kept = [e for e in ctx.normal if not after < e.occurred_at <= until]
+    store = InMemoryStateStore()
+    store.put_profile(ctx.hp.profile)
+    extractor = FeatureExtractor(store)
+    trip = {e.txn_id for e in inst.events}
+    codes = []
+    for e in merge_account(kept, inst.events):
+        verdict = evaluate_rules(e, ctx.hp.profile, extractor.process(e))
+        if e.txn_id in trip:
+            codes.append({h.code for h in verdict.hits})
+    return codes
+
+
+def test_r007_fires_only_on_connecting_trips_and_r002_never(owners):
+    """D4 correction: R007 now has a false-positive rate to measure, and the connection
+    still keeps R002 silent on legitimate travel."""
+    r007 = {1: 0, 3: 0}
+    for ctx, inst in build_many(owners, Scenario.LEGIT_TRAVELER):
+        codes = rule_codes_on_instance(ctx, inst)
+        assert not any("R002" in c for c in codes)
+        r007[len({e.geo.country for e in inst.events})] += any("R007" in c for c in codes)
+    assert r007[1] == 0
+    assert r007[3] >= 1
 
 
 def test_long_haul_travel(owners):

@@ -17,6 +17,13 @@ from fraudsvc.producer.scenarios import SCENARIOS_VERSION
 from fraudsvc.producer.truth import FRAUD_SCENARIOS, TWIN_OF, Scenario
 
 ECHO_WINDOW = timedelta(hours=24)
+TRAVEL_RULES = ("R002", "R007", "R008")
+
+
+def countries(instance) -> int:
+    """Foreign countries an instance visits: 1 for a one-country trip, 3 for a two-country trip
+    with its connecting airport."""
+    return len({e.geo.country for e in instance.events})
 
 
 def pct(part: int, whole: int) -> str:
@@ -108,6 +115,30 @@ def main() -> None:
             f"{len(events):6d} {pct(fp_events, len(events)):>9s} "
             f"{pct(fp_inst, len(group)):>9s}  {rule_text}"
         )
+
+    # ---- the lower-severity travel rules on travel twins. Neither R007 nor R008 is HIGH, so
+    # neither flags an event alone, but each is a false alarm an analyst would see (ADR-012 D4).
+    print("\nTRAVEL RULES: R002, R007 and R008 hits on legitimate trips (any severity)")
+    print(f"  {'trip':29s} {'inst':>4s} {'events':>6s}  "
+          + "  ".join(f"{c + ' events / instances':>34s}" for c in TRAVEL_RULES))  # fmt: skip
+    travelers = [i for i in instances.values() if i.scenario is Scenario.LEGIT_TRAVELER]
+    trips = {
+        "legit_traveler, one country": [i for i in travelers if countries(i) == 1],
+        "legit_traveler, connecting": [i for i in travelers if countries(i) > 1],
+        "legit_traveler, all": travelers,
+        "long_haul_travel": [
+            i for i in instances.values() if i.scenario is Scenario.LONG_HAUL_TRAVEL
+        ],
+    }
+    for name, group in trips.items():
+        events = [e for i in group for e in i.events]
+        cells = []
+        for code in TRAVEL_RULES:
+            per_event = sum(code in hits[e.txn_id] for e in events)
+            per_inst = sum(any(code in hits[e.txn_id] for e in i.events) for i in group)
+            cells.append(f"{per_event:4d} {pct(per_event, len(events))} / "
+                         f"{per_inst:3d} {pct(per_inst, len(group))}")  # fmt: skip
+        print(f"  {name:29s} {len(group):4d} {len(events):6d}  " + "  ".join(cells))
 
     # ---- echo: genuine events flagged within 24 h after the fraud group ends
     print("\nECHO: genuine events flagged within 24h after the account's fraud ends")
