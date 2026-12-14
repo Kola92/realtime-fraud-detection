@@ -260,20 +260,20 @@ These come from validation rows, never test, so any rules-v2 or
 baseline change they lead to is not informed by test.
 
 **Drain.** Of 143 validation drain events, the rules catch 6, the model
-38 and either 44; 99 are missed by both. Every missed event has an
-amount z-score below 4, the R005 line (median 2.96, p10 2.34, p90
-3.60), and sits just under the model threshold (median 0.036 below).
-Caught events are barely higher (median z 3.15). All missed events go
-to a new merchant, and 23% come from a new device. By the test written
-into the script before the numbers were read, at least three in four
-missed events below z 4 and below the threshold, the answer is yes: the z-score is
-what limits drain recall, so ADR-013 D6's trigger fires and the
-baseline question goes to a new ADR after step 6. The numbers don't
-say which part of the z-score is at fault. Fraud feeding the baseline
-can only affect an instance's later events, yet first events are
-missed too (51 first, 48 later, median z 3.12 against 2.83). So the
-spread of each account's normal transfer amounts, R005's line and the
-generator's 5 to 15 times drain multiplier are all candidates.
+38 and either 44; 99 are missed by both, just under the model threshold
+(median 0.036 below). The question ADR-013 D6 asks is whether the
+z-score limits the model, so the test uses the model alone, by amount
+z-score band. The rule, fixed before the run: YES if the model's catch
+rate at z 3.5 or more is at least double its rate below z 3.0, with at
+least 10 events in each group. It catches 5 of 26 events at z 3.5 or
+more (19%) and 18 of 72 below z 3.0 (25%), so the answer is **no**: the
+z-score is not what limits the model's drain recall. Its catch rate
+hardly moves with z (11% below 2.5, 30% to 33% between 2.5 and 3.5, 0 of
+6 at 4 or more, all 6 caught by the rules). The rent_payment twin sits
+mostly below z 3 (45 of 55 rows) and the model alerts on none of it.
+First drain events of an instance can't be contaminated by fraud in the
+baseline, and they are missed as often as later ones (51 against 48),
+so contamination is not the main cause either.
 
 **Travel.** On legitimate validation rows the model alerts on 0.33% of
 domestic rows and 35.07% of foreign rows. Within foreign rows it
@@ -286,3 +286,10 @@ the generator has no ordinary travel. Foreign rows are 824 of 140,258
 legitimate validation rows (0.6%), and to an Isolation Forest anything
 that rare looks anomalous, which is a likely part of why it alerts on
 trips.
+
+In this generator, normal traffic never leaves the home city, so every
+foreign legitimate transaction comes from a twin scenario. The model's
+false alerts on travel (35% of foreign legitimate rows, against 0.33%
+at home) partly reflect that design choice, not only the model. A
+generator with ordinary travel in normal traffic would be needed to
+measure this fairly.

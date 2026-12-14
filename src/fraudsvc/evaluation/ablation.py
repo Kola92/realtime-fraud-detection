@@ -10,8 +10,9 @@ Recall is counted two ways, as in step 5:
   events alerted.
 For a legitimate twin the same counts are false-positive rates, not recall.
 
-PR-AUC is the model's alone, as scikit-learn's average precision, and it always comes with the
-split's fraud prevalence, which is what a random scorer gets.
+Average precision (AP) is the model's alone: scikit-learn's step-wise area under the PR curve,
+no interpolation. It always comes with the split's fraud prevalence, which is what a random
+scorer gets.
 """
 
 from collections.abc import Mapping
@@ -105,7 +106,7 @@ def scenario_counts(
 
 
 def average_precision(fraud: np.ndarray, scores: np.ndarray) -> float:
-    """The model's PR-AUC, as scikit-learn's average precision (step-wise, no interpolation)."""
+    """The model's average precision (AP): scikit-learn's step-wise area under the PR curve."""
     from sklearn.metrics import average_precision_score
 
     if not fraud.any():
