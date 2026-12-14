@@ -7,9 +7,10 @@ live Angular dashboard over WebSockets.
 
 **Status:** in progress. Built and tested offline: core event models,
 the seeded normal-traffic generator, fraud scenarios with legitimate
-twins and a separate truth store, the 21-feature pipeline and the rule
-engine. Not built yet: Redis Streams, the scorer service, the Isolation
-Forest, the API and the dashboard.
+twins and a separate truth store, the 21-feature pipeline, the rule
+engine, the Isolation Forest and the rules-against-model evaluation.
+Not built yet: Redis Streams and the Redis state store (step 7), the
+scorer service, the API and the dashboard.
 
 ## Planned architecture
 
@@ -33,3 +34,25 @@ fraud. Fraud is about 1 percent of transactions, but it is spread over
 about 28 percent of accounts, far more than any real bank sees. That is
 deliberate: it gives each fraud scenario around a hundred instances, so
 per-scenario recall means something (ADR-012).
+
+## Not in v1
+
+Step 6 found two weaknesses that v1 documents rather than fixes, because
+fixing them means changing the data or the rules after the test split
+was read (BUILD_LOG Entry 16):
+
+- **Drain detection:** the model alone catches 38 of 143 validation
+  drain events. v2 investigates the generator's drain amounts and the
+  R005 rule's line.
+- **Travel:** normal traffic never leaves the home city, so the model
+  treats being abroad as suspicious. v2 adds ordinary trips to normal
+  traffic.
+- **rules-v2:** evaluated on a fresh seed-43 population, never the spent
+  step 6 test split.
+- **Sharded scorers:** the scale path in ADR-003.
+
+## Demo database
+
+The demo database will run on a free tier without TLS. The data is
+synthetic. A real deployment needs TLS (a paid tier or self-hosted
+Redis). See ADR-014.

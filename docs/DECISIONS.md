@@ -988,3 +988,111 @@ printed by `run_ablation.py` and `diagnose_validation.py`:
   across machines will think the model changed when it hasn't. Compare
   alert vectors, not scores.
 
+
+---
+
+## ADR-014: Where Redis runs for tests, development and the demo
+
+**Status:** Accepted, 14 Dec 2026
+
+**Problem solved:** Step 7 moves feature state (ADR-010) and the event
+streams (ADR-003) onto Redis. The Redis code needs a real server to be
+tested against, and the demo needs a hosted one. Four constraints
+decide where: the development laptop is bank-managed (nothing that
+needs admin rights or is an unvetted binary, and no new pip installs
+without the owner's yes); the cost is $0; the laptop suite stays under
+30 s; and provider limits are taken from the providers' own pages at
+the time of the decision (sources below).
+
+**Decision:**
+
+- **D1. The laptop never runs or reaches a Redis server.** The
+  in-memory StateStore stays the default. Redis-backed code sits behind
+  the same StateStore Protocol, tested by tests marked
+  `@pytest.mark.redis`:
+  - `REDIS_URL` unset: they skip (the laptop case).
+  - `REDIS_URL` set and the server unreachable: they error, never skip.
+  - With `REDIS_URL` set, a conftest hook fails the session if any
+    `redis` test was skipped, so a green run means every Redis test ran.
+    This is tested by pointing `REDIS_URL` at a closed port.
+- **D2. Real Redis runs in two places:** the development sandbox and a
+  GitHub Actions job on a Linux runner with a `redis:7.0.15` service
+  container on localhost. Both run ruff and the full suite with
+  `REDIS_URL` set, so the ADR-007 parity test runs on real Redis. Both
+  move together to the demo host's version at the deploy step.
+- **D3. CI hardening:** `permissions: contents: read`; third-party
+  actions pinned to a full commit SHA with the version in a comment;
+  triggers `push` and `pull_request` only, never `pull_request_target`;
+  no repository secrets (a change that needs one needs a new ADR);
+  Python 3.13 with dependencies from `requirements.lock`, so CI runs the
+  same ruff (0.16.10) and libraries as the laptop.
+- **D4. Demo host: Redis Cloud Essentials Free (30 MB), without TLS.**
+  Redis's TLS page states "TLS is not available for Free Redis Cloud
+  Essentials plans", so the Redis password and every event cross the
+  internet unencrypted. Accepted for synthetic data, with four
+  mitigations: a long random password used only for this database, kept
+  in the host's environment and never committed or reused; the one CIDR
+  allow rule set to the API host's outbound range if it has a stable
+  one, and recorded plainly as protecting nothing if it doesn't;
+  everything read back from Redis validated through the pydantic models
+  before it reaches the API or the WebSocket, with Angular's escaping
+  never bypassed; and a README note. The database is created at the
+  deploy step, not in step 7.
+- **D5. Provisional demo ceilings,** replaced by measured numbers in a
+  step 7 amendment: memory at most 20 MB of the 30 MB, measured with
+  every stream full at its MAXLEN plus all account state; at most 60
+  commands a second of the 100 ops/sec, counting idle blocking reads as
+  well as per-transaction commands; at most 10 of the 30 connections,
+  with an explicit `max_connections` on every redis-py pool.
+- **D6. Redis data is disposable.** Everything in Redis is rebuilt from
+  the seed and the generator, so a lost database costs a reseed. This is
+  why free tiers without persistence, backups or TLS are acceptable here.
+
+**Options considered:**
+
+| Option | Hard limits (provider pages, 14 Dec 2026) | Verdict |
+|---|---|---|
+| Redis on the laptop (Windows build, WSL, Docker) | Needs admin rights or a new binary | Rejected |
+| fakeredis in the laptop venv | New install; an emulation, so a pass doesn't prove streams, blocking reads or XAUTOCLAIM | Rejected |
+| Sandbox Redis plus GitHub Actions service container | Within GitHub Free's included $12 a month for private repos (Linux 2-core $0.006 a minute) | Chosen for tests |
+| Upstash Redis Free | 500K commands a month, 256 MB, 10 GB bandwidth, 1 database, deleted after about 30 days idle | Rejected: command cap |
+| Render Key Value Free | One per workspace (already in use), no persistence, may restart at any time and lose all data | Rejected |
+| Redis Cloud Essentials Free | 30 MB, 30 connections, 100 ops/sec, 5 GB bandwidth, 1 CIDR rule, deleted after about 14 days idle, no backups, no TLS | Chosen for the demo |
+
+The Upstash cap, by estimate (measured in step 7): about 22 commands
+per scored transaction (7 snapshot reads, about 10 writes and trims,
+dedupe, truth, two XADDs, XACK), so 500K commands is about 22,000
+transactions, roughly 6 hours at 1 a second. One `XREADGROUP BLOCK 5000`
+loop makes 17,280 calls a day, so the scorer and the API reader idle at
+about 1.04M commands a month, twice the cap.
+
+**Traded away:** the laptop can't run the Redis tests, so real-Redis
+evidence comes from the sandbox and CI. The demo link is plaintext; the
+mitigations limit what a leaked password can do but don't make the link
+private. 30 MB keeps the demo population small and the streams trimmed
+hard. The database is deleted after about 14 idle days and is recreated
+and reseeded, or kept alive (decided at the deploy step). A second
+hosted account is needed.
+
+**What breaks if changed:** Redis on the laptop breaks the device
+rules. Upstash runs out of commands within hours of traffic, or about
+two weeks of idle blocking reads. Render Key Value loses data on any
+restart. A Redis test that skips silently in CI turns a green run into
+false evidence. Moving real data onto this tier would be a security
+defect, not a configuration change: real data needs TLS, which means a
+paid tier or self-hosted Redis. Dropping the CI job leaves the parity
+test with no real-Redis run the owner can open.
+
+**Merge rule from step 7:** a commit merges to main when the laptop
+output matches (`N passed, M skipped`), a CI run on the same commit is
+green and its pytest summary, quoted in the status file with a link to
+the run, shows 0 skipped, and Chat 2 gives the commit a PASS.
+
+**Sources, read 14 Dec 2026:** upstash.com/pricing/redis;
+upstash.com/docs/redis/help/faq; render.com/docs/free;
+render.com/docs/key-value; redis.io Redis Cloud "Essentials plans" and
+"TLS" pages; Redis support article "Preventing Database Deletion Due to
+Inactivity in Redis Cloud"; docs.github.com "How use of GitHub Actions
+is measured". Not stated on those pages: Upstash's free connection
+limit, Render's free Key Value RAM and connections, Redis Cloud's free
+persistence and Redis version (recorded when the database is created).
