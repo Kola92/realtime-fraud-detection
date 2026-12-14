@@ -219,3 +219,53 @@ under 30 s on the laptop, and the laptop time is reported at every
 step. New step 6 tests use at most 200 accounts and 20 days with a
 module-scoped fixture, and the 6,000-account run lives only in the
 evaluation script.
+
+## Entry 12: The evaluation harness (step 6, ADR-013)
+
+Two new modules. `scorer/model.py` holds the label-blind half: the
+warm-row filter, the float32 training matrix, the Isolation Forest fit
+(200 trees, 256 samples, seeded), chunked scoring, the threshold and
+the model file with its JSON card. scikit-learn and joblib are imported
+inside the functions that use them, so importing scorer/ stays cheap.
+`evaluation/harness.py` reads the truth, so it sits outside core/,
+scorer/ and api/. It scores one account at a time into preallocated
+arrays, assigns each row to train, validation or test by its own event
+time, and is the only route from scores to the threshold:
+`freeze_threshold` passes validation rows and nothing else. `artifacts/`
+is gitignored.
+
+The loader checks, in this order, the card's field list, the model
+file's SHA-256, the feature schema hash, and the running scikit-learn
+and numpy versions against the ones that saved it. Only then does it
+call `joblib.load`. Any mismatch raises `ModelIntegrityError`. The tests
+replace `joblib.load` with a function that fails the test, so a refusal
+that happens after unpickling would show up.
+
+Parity. On 50 accounts and 20 days the per-account path and the merged
+stream give the same 2,201 rows, the same features, the same flags and
+the same HIGH rule codes. Labels match the truth store row for row. The
+mutant that carries one account's Welford state into the next breaks
+the comparison, and that mutant is now a test of its own. Neither 50 nor
+200 accounts over 20 days has two events of one account at the same
+millisecond, so ties don't occur in these tests. A separate test checks
+that every account's events reach the merged stream in exactly the
+order the per-account path processes them, which is what makes the
+normal-first tie rule hold on both paths.
+
+The threshold test sets every train and test score to NaN.
+`choose_threshold` refuses non-finite scores, so the threshold comes
+out the same only if no train or test row reaches it. Small configs use
+10 train days and 4 validation days at 20 days. They have cold rows in
+validation and test, which the 30-day plan doesn't, so the "no cold
+rows after train" check belongs to the evaluation script.
+
+Mutation checks, ten in all, each failing a test: the warm filter
+removed, the threshold reading every row except train, a strict `>` at
+the threshold, `method="linear"` in the quantile, the SHA-256 check
+removed, the numpy version not checked, the schema check removed, a
+whole account labelled with its scenario, MEDIUM rule codes recorded,
+and the Welford leak. The `method="linear"` mutant first survived; a
+test now checks that the threshold is an observed validation score.
+
+Sandbox: 185 tests in 15.9 to 17.1 s over three runs, of which the new
+file takes about 3 s.
