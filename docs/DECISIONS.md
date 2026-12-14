@@ -948,3 +948,43 @@ rules-v2 tuned that way is reported on test as a separate table labelled
 
 Each step is checked on the laptop, with the suite time reported
 against the 30 s budget.
+
+### Amendment 1 (D5 determinism), 14 Dec 2026
+
+D5 says, under Determinism:
+
+> The score and threshold are identical given the scikit-learn and numpy
+> versions pinned in `requirements.lock`.
+
+That is false for the raw scores. With the same pinned versions, seed
+and data, the score arrays hash differently on the Linux sandbox and the
+Windows laptop:
+
+| | Sandbox (Linux) | Laptop (Windows) |
+|---|---|---|
+| validation score SHA-256 | `ced77e7646d8d021…` | `0937466e73cf81fd…` |
+| test score SHA-256 | `8c0f9067c4cdd682…` | `5ad2aa6ba3ef6e23…` |
+
+The model files had already hashed differently (Entry 13), which was
+the warning sign.
+
+**Corrected claim:** raw anomaly scores differ in their last bits
+between Windows and Linux (different maths libraries), so score-array
+hashes differ. The threshold matches to 12 significant digits and every
+alert decision on validation and test is identical: the alert-vector
+hashes match. One validation row sits exactly on the threshold, because
+the threshold is that row's own score; the nearest other row is about
+3.3e-06 from it (sandbox: 3.2681666745082438e-06).
+
+The alert-vector hashes, SHA-256 of `score >= threshold` as `uint8`,
+printed by `run_ablation.py` and `diagnose_validation.py`:
+
+- validation `de75cd79e1ebda41…`
+- test `8d755839b5c8bf07…`
+
+- **Problem solved:** the claim matches the evidence.
+- **Traded away:** bit-identity across platforms.
+- **What breaks if changed:** a future reader trusting score hashes
+  across machines will think the model changed when it hasn't. Compare
+  alert vectors, not scores.
+

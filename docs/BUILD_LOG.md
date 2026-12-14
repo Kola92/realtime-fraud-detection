@@ -400,46 +400,79 @@ read-only diagnosis before step 6 closes, on validation rows only, so
 that any change it leads to is not informed by test.
 `scripts/diagnose_validation.py` loads the frozen model through the
 checked loader, recomputes the threshold, and reads only validation
-rows. It changes nothing in `src/`, the model or the rules.
+rows, apart from hashing test scores and alerts. It changes nothing in
+the model or the rules; the only `src/` change is docstring wording
+(below).
 
-Score hashes. `train_model.py`, `run_ablation.py` and the new script
-print the SHA-256 of the float64 score array, little-endian, for
-validation and test. If the hashes match on two machines, the scores
-are bit-identical there, which is the claim Entries 13 and 14 make from
-matching printed numbers. Sandbox, all three scripts:
+The first version of this commit got two things wrong, and Chat 2's
+review caught both.
 
-- validation `ced77e7646d8d021…`
-- test `8c0f9067c4cdd682…`
+**Score hashes and alert decisions.** `train_model.py`,
+`run_ablation.py` and the diagnosis script print the SHA-256 of the
+float64 score array for validation and test. The first version said
+matching hashes would prove the scores bit-identical across machines.
+They don't match: sandbox validation `ced77e7646d8d021…` and test
+`8c0f9067c4cdd682…`, laptop `0937466e73cf81fd…` and
+`5ad2aa6ba3ef6e23…`. Each machine is consistent with itself across the
+three scripts, and every printed number matched, but the raw scores
+differ in their last bits between Windows and Linux. That falsified a
+sentence in ADR-013 D5, which Amendment 1 corrects.
 
-Drain, 143 validation events:
+What the claim needs is that every alert decision is identical, and
+that can be checked exactly. `run_ablation.py` and the diagnosis script
+now print:
 
-| | Count | amount_zscore median (p10 to p90) |
-|---|---|---|
-| caught by rules | 6 | |
-| caught by model | 38 | |
-| caught by either | 44 | 3.149 (2.635 to 4.082) |
-| missed by both | 99 | 2.964 (2.343 to 3.600) |
+- the SHA-256 of the alert vector, `score >= threshold` as `uint8`, for
+  validation (`de75cd79e1ebda41…`) and test (`8d755839b5c8bf07…`). These
+  must match on both machines;
+- the rows exactly at the threshold: 1. The threshold is chosen with
+  `np.quantile(..., method="higher")`, so it is one validation row's own
+  score, and that row alerts on both machines. The smallest margin over
+  all rows is therefore always 0, so the script reports the smallest
+  margin among the other rows: 3.2681666745082438e-06 in the sandbox;
+- the validation score sum and its 0.001, 0.5, 0.985 and 0.999
+  quantiles to 17 significant digits. The difference between machines
+  estimates the size of the last-bits disagreement. It is an estimate,
+  not an exact per-row maximum, because the two arrays are never on one
+  machine.
 
-- Missed events' model score: median 0.537, p10 0.503, p90 0.567,
-  so a median 0.036 below the 0.573 threshold (p10 0.006, p90 0.070).
-- Missed events: new merchant 100%, new device 23.23%.
-- Missed with z below 4: 99 of 99. With z at or above 4 but history
-  below 10: 0.
-- Missed first drain events of an instance: 51, median z 3.115.
-  Missed later events: 48, median z 2.834.
+Sandbox values: sum 65718.802966582065; quantiles 0.39549208903890143,
+0.45312073434277961, 0.57314882018322977 and 0.64955111972229662.
 
-The test for "clustered", written into the script before the numbers
-were read, is at least three in four missed events below z 4 and below
-the threshold. Every missed event is below the threshold by
-definition, so the z-score share decides it, and the answer is yes.
-ADR-013 D6's trigger fires: drain recall is limited by the z-score.
-The baseline question goes to a new ADR after step 6. Contamination,
-the one effect D6 was about, can only touch an instance's later
-events, but first events are missed as often, so the new ADR has to
-look at the spread of normal transfer amounts, R005's line and the
-generator's drain multiplier too.
+**Drain.** 143 validation drain events: the rules catch 6, the model
+38, either 44, and 99 are missed by both. Missed events sit a median
+0.036 below the threshold (p10 0.006, p90 0.070), all go to a new
+merchant, and 23% come from a new device.
 
-Travel, model alert rate on legitimate validation rows:
+The first version tested whether missed drains cluster below z 4. That
+test was circular: a drain the rules missed, with enough history, has z
+below 4 by construction, because that is exactly when R005 doesn't
+fire. So it could only answer yes. The replacement looks at the model
+alone, by amount z-score band, with the rule fixed before the run: YES
+if the model's catch rate at z 3.5 or more is at least double its rate
+below z 3.0, with at least 10 events in each group; INCONCLUSIVE if
+either group has fewer than 10; NO otherwise.
+
+| z band | Drain events | Model caught | Rate | Rent twin rows | Model alerts |
+|---|---|---|---|---|---|
+| below 2.5 | 18 | 2 | 11.11% | 23 | 0 |
+| 2.5 to 3.0 | 54 | 16 | 29.63% | 22 | 0 |
+| 3.0 to 3.5 | 45 | 15 | 33.33% | 8 | 0 |
+| 3.5 to 4.0 | 20 | 5 | 25.00% | 2 | 0 |
+| 4.0 or more | 6 | 0 | 0.00% | 0 | 0 |
+
+At z 3.5 or more the model catches 5 of 26 (19%); below z 3.0, 18 of
+72 (25%). The verdict is **NO**: the z-score is not what limits the
+model's drain recall, so ADR-013 D6's trigger does not fire and D6
+stands as decided. The six drains at z 4 or more are all caught by the
+rules, not the model.
+
+Contamination, the effect D6 was about, can only touch an instance's
+later events. First events can't be contaminated, and they are missed
+as often as later ones (51 against 48, median z 3.115 against 2.834),
+so contamination is not the main cause.
+
+**Travel**, model alert rate on legitimate validation rows:
 
 | Rows | Count | Alerts | Alert rate |
 |---|---|---|---|
@@ -451,19 +484,18 @@ Travel, model alert rate on legitimate validation rows:
 | foreign, 300 to 1,000 km from home | 74 | 17 | 22.97% |
 | foreign, 3,000 km or more | 750 | 272 | 36.27% |
 
-The 0 to 300 km and 1,000 to 3,000 km foreign bands are empty, every
-foreign legitimate row is a twin event, and no domestic row is more
-than 50 km from home. Being abroad drives the alerts, a new merchant
-abroad roughly quadruples the rate, and distance adds less.
+The 0 to 300 km and 1,000 to 3,000 km foreign bands are empty. No
+domestic row is more than 50 km from home, and every foreign legitimate
+row is a twin event: normal traffic never leaves the home city. Being
+abroad drives the alerts, a new merchant abroad roughly quadruples the
+rate, and distance adds less. Part of that is the generator's design,
+not only the model; section 7 says so.
 
-Both findings are in RULES_AND_SCENARIOS section 7 under Findings, and
-the section now leads with the travel trap, not the 97% takeover
-recall. Its other wording fixes, from Chat 2's review: n/a for a
-precision with no alerts, the "whichever split" rule for per-instance
-counts, AP in place of PR-AUC, and the synthetic caveat next to the
-headline table. The two docstrings in `src/fraudsvc/evaluation/ablation.py`
-that say PR-AUC are left alone, because this commit changes nothing in
-`src/`.
+**Docs and docstrings.** RULES_AND_SCENARIOS section 7 leads with the
+travel trap, has the synthetic caveat next to the headline table, the
+"whichever split" rule for per-instance counts, n/a for a precision
+with no alerts, AP in place of PR-AUC, and both findings under Findings.
+The two docstrings in `src/fraudsvc/evaluation/ablation.py` that said
+PR-AUC now say average precision (AP). That is a docstring-only change.
 
-Sandbox: 203 tests in 17.02 s. Each of the three scripts takes about
-45 s.
+Sandbox: 203 tests pass. The three scripts take about 45 s each.

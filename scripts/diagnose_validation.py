@@ -35,10 +35,17 @@ from fraudsvc.scorer.model import anomaly_scores, load_model, model_alerts
 ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
 CONFIG = GeneratorConfig(n_accounts=6000, days=60)
 
-# Written before the numbers were seen: "clustered" means at least three in four missed drain
-# events sit below the R005 z-score line. Every missed event is below the model threshold by
-# definition, so the z-score share is the whole question.
-CLUSTER_SHARE = 0.75
+# The drain verdict rule, fixed by Chat 2's review before this version was run. "The z-score
+# limits the model's drain recall" is YES when the model's catch rate in the z >= 3.5 bands
+# combined is at least double its rate in the z < 3.0 bands combined, and the z >= 3.5 group
+# holds at least 10 events. INCONCLUSIVE when either group has fewer than 10 events. NO
+# otherwise. Model alone: the rules are left out, because R005 fires only at z >= 4 and would
+# make the answer true by construction.
+Z_BAND_EDGES = (2.5, 3.0, 3.5, 4.0)
+HIGH_Z = 3.5
+LOW_Z = 3.0
+RATE_RATIO = 2.0
+MIN_GROUP_EVENTS = 10
 
 # Distance from home, in km, for the travel bands. The feature is log1p(km).
 DISTANCE_BANDS_KM = (0, 50, 300, 1000, 3000)
@@ -53,11 +60,54 @@ def score_sha256(scores: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(scores, dtype="<f8").tobytes()).hexdigest()
 
 
+def alert_sha256(scores: np.ndarray, threshold: float) -> str:
+    """SHA-256 of the alert decisions as uint8. Unlike the score hash, this must match across
+    machines: raw scores differ in their last bits between Windows and Linux (ADR-013
+    Amendment 1), but if these hashes match, every alert decision is identical."""
+    alerts = model_alerts(scores, threshold).astype(np.uint8)
+    return hashlib.sha256(alerts.tobytes()).hexdigest()
+
+
+def print_cross_machine_checks(scores: np.ndarray, split: np.ndarray, threshold: float) -> None:
+    """The checks Chat 2 asked for after the score hashes differed between machines."""
+    validation = split == Split.VALIDATION
+    test = split == Split.TEST
+    print(f"validation alert sha256 {alert_sha256(scores[validation], threshold)}")
+    print(f"test alert sha256       {alert_sha256(scores[test], threshold)}")
+    # The threshold is itself a validation score (np.quantile with method="higher"), so the
+    # smallest margin over all rows is always 0. Count the rows sitting exactly on it, which
+    # alert on both machines because each machine's threshold is its own copy of that score,
+    # and report the smallest margin among the rest.
+    distance = np.abs(scores[validation | test] - threshold)
+    print(f"rows exactly at the threshold, validation and test: {np.sum(distance == 0)}")
+    print(f"smallest margin to threshold among the others: {np.min(distance[distance > 0]):.17g}")
+    v = scores[validation]
+    print(f"validation score sum {np.sum(v):.17g}")
+    for q in (0.001, 0.5, 0.985, 0.999):
+        print(f"validation score quantile {q:g}: {np.quantile(v, q):.17g}")
+
+
 def spread(values: np.ndarray) -> str:
     if values.size == 0:
         return "n/a (no events)"
     p10, median, p90 = np.percentile(values, [10, 50, 90])
     return f"median {median:7.3f}  p10 {p10:7.3f}  p90 {p90:7.3f}"
+
+
+def z_band_labels() -> list[str]:
+    edges = Z_BAND_EDGES
+    labels = [f"z < {edges[0]:g}"]
+    labels += [f"{lo:g} <= z < {hi:g}" for lo, hi in pairwise(edges)]
+    labels.append(f"z >= {edges[-1]:g}")
+    return labels
+
+
+def drain_verdict(high_events: int, high_caught: int, low_events: int, low_caught: int) -> str:
+    if high_events < MIN_GROUP_EVENTS or low_events < MIN_GROUP_EVENTS:
+        return "INCONCLUSIVE"
+    high_rate = high_caught / high_events
+    low_rate = low_caught / low_events
+    return "YES" if high_rate >= RATE_RATIO * low_rate else "NO"
 
 
 def rate(alerts: np.ndarray, rows: np.ndarray) -> str:
@@ -87,7 +137,8 @@ def main() -> None:
     validation = split == Split.VALIDATION
     print(f"validation score sha256 {score_sha256(scores[validation])}")
     print(f"test score sha256       {score_sha256(scores[split == Split.TEST])}")
-    print("(test scores are hashed only; nothing else below reads a test row)")
+    print_cross_machine_checks(scores, split, threshold)
+    print("(test scores are hashed and checked against the threshold; nothing below reads test)")
 
     x = scored.features[validation]
     s = scores[validation]
@@ -98,7 +149,6 @@ def main() -> None:
     either = rules | model_hit
 
     z = x[:, column("amount_zscore")]
-    history = x[:, column("history_n")]
     new_merchant = x[:, column("is_new_merchant")] == 1.0
     new_device = x[:, column("is_new_device")] == 1.0
     foreign = x[:, column("is_foreign_country")] == 1.0
@@ -123,16 +173,9 @@ def main() -> None:
     print(f"  missed: threshold minus score  {spread(gap)}")
     n_missed = int(missed.sum())
     if n_missed:
-        below_z = missed & (z < DRAIN_ZSCORE)
-        short = missed & (z >= DRAIN_ZSCORE) & (history < DRAIN_MIN_HISTORY)
         print(
             f"  missed: is_new_merchant {new_merchant[missed].mean():.4f}  "
             f"is_new_device {new_device[missed].mean():.4f}"
-        )
-        print(
-            f"  missed with z below {DRAIN_ZSCORE:g}: {below_z.sum()} of {n_missed} "
-            f"({100 * below_z.sum() / n_missed:.2f}%); z at or above {DRAIN_ZSCORE:g} but history "
-            f"below {DRAIN_MIN_HISTORY}: {short.sum()}"
         )
         # The baseline question in D6 is contamination: an instance's earlier drain events feed
         # the account's Welford baseline before its later ones are scored. Only later events can
@@ -146,11 +189,35 @@ def main() -> None:
                 f"  missed, {name} drain event of its instance in validation: {rows.sum():3d}"
                 f"  z {spread(z[rows])}"
             )
-        clustered = below_z.sum() / n_missed >= CLUSTER_SHARE
+
+    # Model alone, by amount z-score band, for drain fraud and for its rent-payment twin.
+    rent = scenario == SCENARIOS.index(Scenario.RENT_PAYMENT)
+    z_band = np.digitize(z, Z_BAND_EDGES)
+    print("\n  MODEL ALONE by amount_zscore band (drain fraud, then its rent_payment twin)")
+    print(f"    {'band':18s}  {'drain':>6s} {'caught':>6s} {'rate':>7s}      {'rent':>6s} {'alerts':>6s} {'rate':>7s}")  # fmt: skip
+    for i, label in enumerate(z_band_labels()):
+        d = drain & (z_band == i)
+        r = rent & (z_band == i)
+        d_rate = f"{100 * (d & model_hit).sum() / d.sum():6.2f}%" if d.sum() else "    n/a"
+        r_rate = f"{100 * (r & model_hit).sum() / r.sum():6.2f}%" if r.sum() else "    n/a"
         print(
-            f"  clustered below z {DRAIN_ZSCORE:g} and below the threshold together "
-            f"(at least {CLUSTER_SHARE:.0%} of missed): {'YES' if clustered else 'NO'}"
+            f"    {label:18s}  {d.sum():6d} {(d & model_hit).sum():6d} {d_rate:>7s}"
+            f"      {r.sum():6d} {(r & model_hit).sum():6d} {r_rate:>7s}"
         )
+    high = drain & (z >= HIGH_Z)
+    low = drain & (z < LOW_Z)
+    high_n, high_c = int(high.sum()), int((high & model_hit).sum())
+    low_n, low_c = int(low.sum()), int((low & model_hit).sum())
+    print(
+        f"  z >= {HIGH_Z:g} combined: {high_c} of {high_n} caught   "
+        f"z < {LOW_Z:g} combined: {low_c} of {low_n} caught"
+    )
+    verdict = drain_verdict(high_n, high_c, low_n, low_c)
+    print(
+        f"  verdict, z limits the model's drain recall (rate at z >= {HIGH_Z:g} at least "
+        f"{RATE_RATIO:g} times the rate at z < {LOW_Z:g}, at least {MIN_GROUP_EVENTS} events "
+        f"in each group): {verdict}"
+    )
 
     # ------------------------------------------------------------------ travel
     legit = ~fraud

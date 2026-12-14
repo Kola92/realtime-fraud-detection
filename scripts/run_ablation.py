@@ -43,6 +43,33 @@ def score_sha256(scores: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(scores, dtype="<f8").tobytes()).hexdigest()
 
 
+def alert_sha256(scores: np.ndarray, threshold: float) -> str:
+    """SHA-256 of the alert decisions as uint8. Unlike the score hash, this must match across
+    machines: raw scores differ in their last bits between Windows and Linux (ADR-013
+    Amendment 1), but if these hashes match, every alert decision is identical."""
+    alerts = model_alerts(scores, threshold).astype(np.uint8)
+    return hashlib.sha256(alerts.tobytes()).hexdigest()
+
+
+def print_cross_machine_checks(scores: np.ndarray, split: np.ndarray, threshold: float) -> None:
+    """The checks Chat 2 asked for after the score hashes differed between machines."""
+    validation = split == Split.VALIDATION
+    test = split == Split.TEST
+    print(f"validation alert sha256 {alert_sha256(scores[validation], threshold)}")
+    print(f"test alert sha256       {alert_sha256(scores[test], threshold)}")
+    # The threshold is itself a validation score (np.quantile with method="higher"), so the
+    # smallest margin over all rows is always 0. Count the rows sitting exactly on it, which
+    # alert on both machines because each machine's threshold is its own copy of that score,
+    # and report the smallest margin among the rest.
+    distance = np.abs(scores[validation | test] - threshold)
+    print(f"rows exactly at the threshold, validation and test: {np.sum(distance == 0)}")
+    print(f"smallest margin to threshold among the others: {np.min(distance[distance > 0]):.17g}")
+    v = scores[validation]
+    print(f"validation score sum {np.sum(v):.17g}")
+    for q in (0.001, 0.5, 0.985, 0.999):
+        print(f"validation score quantile {q:g}: {np.quantile(v, q):.17g}")
+
+
 def pct(part: int, whole: int) -> str:
     return f"{100 * part / whole:6.2f}%" if whole else "    n/a"
 
@@ -66,6 +93,7 @@ def main() -> None:
     print(f"validation threshold recomputed: {threshold:.12g}, identical to the card")
     print(f"validation score sha256 {score_sha256(scores[split == Split.VALIDATION])}")
     print(f"test score sha256       {score_sha256(scores[split == Split.TEST])}")
+    print_cross_machine_checks(scores, split, threshold)
 
     test = split == Split.TEST
     fraud = scored.is_fraud
