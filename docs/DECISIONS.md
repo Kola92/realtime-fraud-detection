@@ -1123,6 +1123,11 @@ the retried update would be computed from a snapshot that is already
 stale, so the error is surfaced as a deployment fault. Every `record()`
 writes both watched keys, so any second writer is seen.
 
+`WATCH` guards the read-modify-write inside `record()` only. It does not cover the gap between
+`load()` and `record()` in `FeatureExtractor`, so a second writer there would still produce
+features from a stale snapshot. The single-consumer rule is what prevents that; `WATCH` turns
+most violations into an error instead of silent corruption.
+
 **Cost:** one more command per scored transaction (WATCH), and the two
 reads are now two round trips instead of one pipeline, because a
 watched read runs at once. The command estimate above becomes about 23
