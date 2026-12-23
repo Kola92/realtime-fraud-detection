@@ -788,3 +788,25 @@ Cost: one scored event takes about 10 ms in the sandbox, most of it
 scikit-learn scoring a single row with 200 trees. The clean run takes
 about 33 s under MONITOR.
 
+## Entry 23: Measuring the pipeline in Redis (step 7, commit 5)
+
+`scripts/measure_redis.py` publishes and scores a population through a
+local Redis under its own prefix, reads `INFO commandstats` after
+resetting it for each phase, measures every kind of key with `MEMORY
+USAGE ... SAMPLES 0`, fills copies of the three streams to their MAXLEN
+with real entries, and times a minute of an idle scorer. It refuses a
+non-local host unless told otherwise, and deletes its prefix at the end.
+
+The estimate was about 22 commands per transaction; the measured number
+is 27.3 (3.1 producer, 24.1 scorer). The gap is the fence and the
+recency caps: WATCH, the lease GET and the dedupe EXISTS were added in
+Amendment 2, and `ZREMRANGEBYRANK` runs on every recency-set write. At
+the tier's 100 ops/sec that sets the demo at 1 transaction a second by
+default and 2 at most, and the dataset at about 13 MB for 2,000
+accounts. The numbers and the decisions are in ADR-014 Amendment 4.
+
+One thing the measurement showed about the producer: with the scorer
+stopped, a 50 x 60 run hit the 5,000-entry backlog limit and timed out,
+as designed. The script lifts the limit only because it publishes
+everything before scoring starts.
+
