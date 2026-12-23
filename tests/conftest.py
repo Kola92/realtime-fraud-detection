@@ -115,11 +115,17 @@ def redis_client():
 
 
 @pytest.fixture
-def redis_store(redis_client):
-    """A store under a fresh key prefix (test:<uuid4>:). Afterwards SCAN finds every key under
-    that prefix and DEL removes them; nothing outside the prefix is touched."""
+def redis_prefix(redis_client):
+    """A fresh key prefix (test:<uuid4>:). Afterwards SCAN finds every key under that prefix,
+    streams included, and DEL removes them; nothing outside the prefix is touched."""
     prefix = f"test:{uuid.uuid4().hex}:"
-    yield RedisStateStore(redis_client, prefix)
+    yield prefix
     keys = list(redis_client.scan_iter(match=f"{prefix}*", count=1000))
     if keys:
         redis_client.delete(*keys)
+
+
+@pytest.fixture
+def redis_store(redis_client, redis_prefix):
+    """A state store under the test's own prefix (see redis_prefix for the cleanup)."""
+    return RedisStateStore(redis_client, redis_prefix)

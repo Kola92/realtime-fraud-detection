@@ -1,0 +1,259 @@
+"""The stream scorer against real Redis: one transaction per message, the lease and its fence.
+
+Every test needs Redis (REDIS_URL): skipped on the laptop, enforced in CI. The model is a small
+Isolation Forest trained here on random rows; these tests are about the stream mechanics, and
+the evaluation model in artifacts/ is gitignored, so CI could not load it anyway.
+"""
+
+import time
+from datetime import timedelta
+
+import numpy as np
+import pytest
+from test_state import T0, make_event
+
+import fraudsvc.scorer.consumer as consumer_module
+from fraudsvc.core.features import FEATURE_NAMES, FeatureExtractor
+from fraudsvc.core.models import AccountProfile
+from fraudsvc.core.redis_state import RedisStateStore
+from fraudsvc.core.rules import evaluate_rules
+from fraudsvc.core.state import ConcurrentUpdateError, InMemoryStateStore
+from fraudsvc.core.streams import GROUP, StreamNames, encode_event
+from fraudsvc.scorer.consumer import Outcome, Scorer, ScorerConfig, scored_payload
+from fraudsvc.scorer.lease import Lease, LeaseHeldError, LeaseLostError
+from fraudsvc.scorer.model import LiveModel
+
+pytestmark = pytest.mark.redis
+
+PROFILE = AccountProfile(
+    account_id="acc_000001",
+    created_at=T0 - timedelta(days=400),
+    home_country="NG",
+    home_city="Lagos",
+    home_lat=6.524379,
+    home_lon=3.379206,
+    home_tz="Africa/Lagos",
+)
+
+
+@pytest.fixture(scope="module")
+def model(redis_client):  # depends on redis_client so a laptop run skips before sklearn loads
+    from sklearn.ensemble import IsolationForest
+
+    rows = np.random.default_rng(7).normal(size=(300, len(FEATURE_NAMES)))
+    forest = IsolationForest(n_estimators=20, max_samples=64, random_state=7).fit(rows)
+    return LiveModel(forest, threshold=0.55, version="test-model")
+
+
+@pytest.fixture
+def env(redis_client, redis_prefix, model):
+    names = StreamNames(redis_prefix)
+    store = RedisStateStore(redis_client, redis_prefix)
+    store.put_profile(PROFILE)
+    scorer = Scorer(redis_client, store, model, names)
+    scorer.start()
+    return redis_client, names, store, scorer
+
+
+def new_scorer(client, names, model, **config):
+    store = RedisStateStore(client, names.prefix)
+    return Scorer(client, store, model, names, ScorerConfig(**config))
+
+
+def publish(client, names, *events):
+    for event in events:
+        client.xadd(names.raw, encode_event(event))
+
+
+def scored_entries(client, names):
+    return [scored_payload(fields) for _, fields in client.xrange(names.scored)]
+
+
+def pending(client, names):
+    return client.xpending(names.raw, GROUP)["pending"]
+
+
+def nothing_written(client, names, store, event):
+    """No scored event, no state, no dedupe mark: the step left no trace."""
+    assert scored_entries(client, names) == []
+    assert store.load(event.account_id).n == 0
+    assert not client.exists(names.dedupe(event.txn_id))
+
+
+def pause_inside_step(monkeypatch, action):
+    """Run action() once, inside the scorer step, after its WATCH and load, before its EXEC."""
+    real = consumer_module.compute_features
+    done = []
+
+    def wrapped(*args):
+        if not done:
+            done.append(True)
+            action()
+        return real(*args)
+
+    monkeypatch.setattr(consumer_module, "compute_features", wrapped)
+    return done
+
+
+def test_one_message_is_scored_stored_marked_and_acked_together(env):
+    client, names, store, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event)
+
+    assert scorer.poll_once() == 1
+
+    [out] = scored_entries(client, names)
+    expected = FeatureExtractor(memory := InMemoryStateStore())
+    memory.put_profile(PROFILE)
+    vector = expected.process(event)
+    assert tuple(out["features"]) == vector
+    assert [h["code"] for h in out["rule_hits"]] == [
+        h.code for h in evaluate_rules(event, PROFILE, vector).hits
+    ]
+    assert out["txn_id"] == str(event.txn_id)
+    assert "is_fraud" not in out and "scenario" not in out
+    assert store.load("acc_000001").n == 1
+    assert pending(client, names) == 0
+    assert 0 < client.ttl(names.dedupe(event.txn_id)) <= consumer_module.DEDUPE_TTL_S
+
+
+def test_a_duplicate_from_the_producer_is_scored_once_and_both_entries_acked(env):
+    client, names, store, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event, event)
+
+    scorer.poll_once()
+
+    assert len(scored_entries(client, names)) == 1
+    assert store.load("acc_000001").n == 1
+    assert pending(client, names) == 0
+
+
+def test_a_crash_before_exec_writes_nothing_and_the_restart_scores_it_once(env, monkeypatch, model):
+    client, names, store, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event)
+
+    def crash():
+        raise RuntimeError("killed mid-step")
+
+    pause_inside_step(monkeypatch, crash)
+    with pytest.raises(RuntimeError, match="killed mid-step"):
+        scorer.poll_once()
+    nothing_written(client, names, store, event)
+    assert pending(client, names) == 1
+
+    client.delete(names.lease)  # the dead scorer's lease lapses
+    restarted = new_scorer(client, names, model)
+    restarted.start()
+    restarted.poll_once()  # replays its own pending entry first (fixed consumer name)
+
+    assert len(scored_entries(client, names)) == 1
+    assert store.load("acc_000001").n == 1
+    assert pending(client, names) == 0
+
+
+def test_a_second_writer_during_the_step_stops_the_scorer_and_leaves_the_message_pending(
+    env, monkeypatch, redis_prefix
+):
+    client, names, store, scorer = env
+    event, other = make_event(minutes=5, n=1), make_event(minutes=1, n=2)
+    publish(client, names, event)
+    intruder = RedisStateStore(client, redis_prefix)
+    pause_inside_step(monkeypatch, lambda: intruder.record(other, 2_000_003))
+
+    with pytest.raises(ConcurrentUpdateError):
+        scorer.poll_once()
+
+    assert scored_entries(client, names) == []
+    assert not client.exists(names.dedupe(event.txn_id))
+    assert store.load("acc_000001").n == 1  # the intruder's event only
+    assert pending(client, names) == 1
+
+
+def test_a_scorer_whose_lease_was_taken_writes_nothing(env):
+    """The stalled holder: its lease lapsed and another scorer took it before this step began."""
+    client, names, store, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event)
+    client.set(names.lease, "the-other-scorer", px=15_000)
+
+    with pytest.raises(LeaseLostError):
+        scorer.poll_once()
+
+    nothing_written(client, names, store, event)
+    assert pending(client, names) == 1
+
+
+def test_a_takeover_while_paused_mid_step_aborts_the_exec(env, monkeypatch, model):
+    """A stalls inside the step; its lease lapses and B takes over; A's EXEC must abort."""
+    client, names, store, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event)
+    b = new_scorer(client, names, model)
+
+    def lapse_and_take_over():
+        client.delete(names.lease)
+        b.start()
+
+    pause_inside_step(monkeypatch, lapse_and_take_over)
+    with pytest.raises(LeaseLostError):
+        scorer.poll_once()
+
+    nothing_written(client, names, store, event)
+    assert pending(client, names) == 1
+    assert b.lease.holds(client.get(names.lease))
+
+
+def test_a_second_scorer_cannot_start_while_the_lease_is_held(env, model):
+    client, names, _, scorer = env
+    second = new_scorer(client, names, model)
+    with pytest.raises(LeaseHeldError):
+        second.start()
+    scorer.stop()
+    second.start()
+    assert second.lease.holds(client.get(names.lease))
+
+
+def test_renewal_fails_once_the_lease_belongs_to_someone_else(redis_client, redis_prefix):
+    lease = Lease(redis_client, f"{redis_prefix}scorer:lease")
+    lease.acquire()
+    redis_client.set(lease.key, "someone-else")
+    with pytest.raises(LeaseLostError):
+        lease.renew()
+
+
+def test_inline_renewal_never_aborts_the_scorers_own_step(env, monkeypatch, model):
+    """Steps slower than the renewal interval: renewing between messages must not abort them.
+    A renewal from a background thread would PEXPIRE the watched lease mid-step and fail this."""
+    client, names, store, scorer = env
+    scorer.stop()
+    slow = new_scorer(client, names, model, renew_every_ms=50, batch=1)
+    slow.start()
+    real = consumer_module.compute_features
+
+    def slow_features(*args):
+        time.sleep(0.12)
+        return real(*args)
+
+    monkeypatch.setattr(consumer_module, "compute_features", slow_features)
+    events = [make_event(minutes=i, n=i + 1) for i in range(5)]
+    publish(client, names, *events)
+
+    while slow.poll_once():
+        pass
+
+    assert len(scored_entries(client, names)) == 5
+    assert store.load("acc_000001").n == 5
+    assert pending(client, names) == 0
+
+
+def test_step_outcomes(env):
+    client, names, _, scorer = env
+    event = make_event(n=1)
+    publish(client, names, event, event)
+    [(first_id, first), (second_id, second)] = [
+        (i, f) for i, f in client.xreadgroup(GROUP, "scorer-1", {names.raw: ">"})[0][1]
+    ]
+    assert scorer.step(first_id, first) is Outcome.SCORED
+    assert scorer.step(second_id, second) is Outcome.DUPLICATE
