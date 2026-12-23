@@ -4,15 +4,21 @@ Every test here needs a real Redis server: it skips when REDIS_URL is unset and 
 server is unreachable (tests/conftest.py).
 """
 
+import os
+
 import numpy as np
 import pydantic
 import pytest
+import redis
 from test_state import T0, make_event
 
+import fraudsvc.core.redis_state as redis_state_module
 from fraudsvc.core.models import AccountProfile
+from fraudsvc.core.redis_state import RedisStateStore
 from fraudsvc.core.state import (
     MAX_DEVICES,
     WINDOW_24H_MS,
+    ConcurrentUpdateError,
     InMemoryStateStore,
     OutOfOrderEventError,
     UnknownAccountError,
@@ -156,3 +162,35 @@ def test_parity_features_and_rules_match_in_memory(in_memory_rows, redis_store):
     assert np.array_equal(on_redis.features, in_memory_rows.features)
     assert np.array_equal(on_redis.rule_flag, in_memory_rows.rule_flag)
     assert np.array_equal(on_redis.rule_codes, in_memory_rows.rule_codes)
+
+
+def test_second_writer_between_read_and_exec_raises_and_one_update_stands(redis_store, monkeypatch):
+    """Two clients, one account. B records while A sits between its read and its EXEC.
+
+    A must raise ConcurrentUpdateError, not retry, and the stored state must be exactly B's
+    one update. The pause is made by wrapping the log() that record() calls after reading."""
+    second_client = redis.Redis.from_url(os.environ["REDIS_URL"])  # its own connection
+    writer_a = redis_store
+    writer_b = RedisStateStore(second_client, prefix=redis_store._prefix)
+    event_a, event_b = make_event(minutes=0, n=1), make_event(minutes=0, n=2)
+
+    real_log = redis_state_module.log
+    interleaved = []
+
+    def log_after_b_writes(value):
+        if not interleaved:
+            interleaved.append(True)
+            writer_b.record(event_b, 2_000_003)  # its own log() call takes the plain path
+        return real_log(value)
+
+    monkeypatch.setattr(redis_state_module, "log", log_after_b_writes)
+    try:
+        with pytest.raises(ConcurrentUpdateError):
+            writer_a.record(event_a, 1_000_003)
+    finally:
+        second_client.close()
+
+    only_b = InMemoryStateStore()
+    only_b.record(event_b, 2_000_003)
+    assert interleaved == [True]
+    assert snapshot(redis_store) == snapshot(only_b)

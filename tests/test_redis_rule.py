@@ -1,6 +1,8 @@
-"""The ADR-014 D1 rule itself, run in a throwaway pytest session with tests/conftest.py.
+"""The rules in tests/conftest.py, each run in a throwaway pytest session.
 
-These need no Redis server, so they run on every machine, the laptop included.
+ADR-014 D1 (redis tests skip, error or fail the session), the local-only Redis guard and the
+slow-test rule. None of these needs a Redis server, so they run on every machine, the laptop
+included.
 """
 
 from pathlib import Path
@@ -26,10 +28,36 @@ def test_skips_for_another_reason():
 """
 
 
+PLAIN = """
+def test_plain():
+    assert True
+"""
+
+SLOW = """
+import pytest
+
+@pytest.mark.slow
+def test_slow():
+    assert True
+"""
+
+SLOW_SKIPS_ITSELF = """
+import pytest
+
+@pytest.mark.slow
+def test_slow_skips_for_another_reason():
+    pytest.skip("skipped by the test itself")
+"""
+
+REMOTE_URL = "redis://default:s3cret-pw@db.example.com:6379/0"
+
+
 @pytest.fixture
-def inner(pytester):
+def inner(pytester, monkeypatch):
+    for name in ("REDIS_URL", "RUN_SLOW_TESTS", "FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS"):
+        monkeypatch.delenv(name, raising=False)  # CI sets some of these for the outer run
     pytester.makeconftest(CONFTEST)
-    pytester.makeini("[pytest]\nmarkers =\n    redis: needs Redis\n")
+    pytester.makeini("[pytest]\nmarkers =\n    redis: needs Redis\n    slow: slow\n")
     return pytester
 
 
@@ -57,3 +85,42 @@ def test_any_skipped_redis_test_fails_the_session_when_url_is_set(inner, monkeyp
     result.assert_outcomes(skipped=1)
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     result.stdout.fnmatch_lines(["*REDIS_URL is set but 1 redis test(s) were skipped*"])
+
+
+def test_remote_url_stops_the_session_before_any_test_runs(inner, monkeypatch):
+    """A non-local REDIS_URL (the demo database, say) must never reach a test that deletes keys."""
+    monkeypatch.setenv("REDIS_URL", REMOTE_URL)
+    inner.makepyfile(PLAIN)
+    result = inner.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*REDIS_URL points at host 'db.example.com', not this machine*"])
+    assert "s3cret-pw" not in result.stdout.str() + result.stderr.str()
+    assert "test_plain" not in result.stdout.str()
+
+
+def test_remote_url_runs_only_with_the_explicit_opt_in(inner, monkeypatch):
+    monkeypatch.setenv("REDIS_URL", REMOTE_URL)
+    monkeypatch.setenv("FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS", "1")
+    inner.makepyfile(PLAIN)
+    result = inner.runpytest()
+    result.assert_outcomes(passed=1)
+
+
+def test_slow_tests_skip_by_default_and_run_when_asked(inner, monkeypatch):
+    inner.makepyfile(SLOW)
+    result = inner.runpytest()
+    result.assert_outcomes(skipped=1)
+    assert result.ret == pytest.ExitCode.OK
+
+    monkeypatch.setenv("RUN_SLOW_TESTS", "1")
+    result = inner.runpytest()
+    result.assert_outcomes(passed=1)
+
+
+def test_any_skipped_slow_test_fails_the_session_when_slow_tests_are_on(inner, monkeypatch):
+    monkeypatch.setenv("RUN_SLOW_TESTS", "1")
+    inner.makepyfile(SLOW_SKIPS_ITSELF)
+    result = inner.runpytest()
+    result.assert_outcomes(skipped=1)
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["*RUN_SLOW_TESTS=1 but 1 slow test(s) were skipped*"])

@@ -1096,3 +1096,47 @@ Inactivity in Redis Cloud"; docs.github.com "How use of GitHub Actions
 is measured". Not stated on those pages: Upstash's free connection
 limit, Render's free Key Value RAM and connections, Redis Cloud's free
 persistence and Redis version (recorded when the database is created).
+
+### ADR-014 Amendment 1: one writer per account (23 Dec 2026, Chat 2 step 7 review)
+
+**Problem:** `RedisStateStore.record()` reads an account's stats and
+last timestamp, computes Welford and the out-of-order check in Python,
+then writes. Two writers on one account at the same moment would both
+read the same n, mean and M2 and one update would be lost, silently.
+The in-memory store can't have this race, so the parity test can't
+catch it.
+
+**Constraint:** a correct feature needs one writer per account at a
+time, because the snapshot read before scoring must be the state after
+that account's previous event. Locking can't fix a stale snapshot; only
+the topology can.
+- In v1, exactly one scorer consumer processes `txn.raw` (ADR-003).
+- Scaling out is ADR-003's path, already in the v2 backlog: shard
+  `txn.raw` by hash(account_id) modulo N, one consumer per shard, so
+  each account still has one writer.
+
+**Enforcement:** a breach is loud, not silent. `record()` WATCHes the
+account's `stats` and `last` keys before reading them and writes in one
+MULTI/EXEC. If another writer touches either key in between, EXEC
+aborts and `record()` raises `ConcurrentUpdateError`. It never retries:
+the retried update would be computed from a snapshot that is already
+stale, so the error is surfaced as a deployment fault. Every `record()`
+writes both watched keys, so any second writer is seen.
+
+**Cost:** one more command per scored transaction (WATCH), and the two
+reads are now two round trips instead of one pipeline, because a
+watched read runs at once. The command estimate above becomes about 23
+per transaction; the step 7 measurement replaces both.
+
+**Test:** two clients on one account, the second writing between the
+first's read and its EXEC: the first raises `ConcurrentUpdateError` and
+the stored state equals the second writer's single update. Mutants
+caught: WATCH on an unrelated key, and a retry on WatchError.
+
+**Test safety, same review:** the Redis tests write and delete keys, so
+`tests/conftest.py` stops the session before any test runs when
+`REDIS_URL` names a host other than localhost, 127.0.0.1 or ::1 (CI
+reaches its service container at 127.0.0.1), unless
+`FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS=1`. The message names the host only,
+never the URL, which may carry the password. This keeps the demo
+database (D4) out of reach of a stray `pytest`.

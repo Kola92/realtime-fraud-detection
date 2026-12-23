@@ -29,6 +29,7 @@ testpaths = ["tests"]
 addopts = "-p pytester"
 markers = [
     "redis: needs a real Redis server; skipped when REDIS_URL is unset, an error when it is set and unreachable (ADR-014)",
+    "slow: skipped unless RUN_SLOW_TESTS=1; CI sets it and fails if any slow test skips (BUILD_LOG Entry 18)",
 ]
 
 [tool.ruff]

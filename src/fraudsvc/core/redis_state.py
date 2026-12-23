@@ -17,10 +17,13 @@ Parity with InMemoryStateStore (ADR-007) is the contract:
   than by arrival. Every feature over that list is a count or an integer sum, so order doesn't
   change any feature.
 
-v1 runs one scorer consumer (ADR-003), so an account is never written by two processes at once.
-record() reads the state it extends in one pipeline and writes it in one MULTI/EXEC transaction.
-The scorer (step 7) drops duplicate deliveries with its dedupe key before record(), so a txn_id is
-recorded at most once.
+One writer per account at a time (ADR-014 Amendment 1). v1 runs one scorer consumer (ADR-003);
+scaling out shards txn.raw by hash(account_id) so that still holds. record() makes a breach loud:
+it WATCHes the account's stats and last keys before reading them and writes in one MULTI/EXEC, so
+if another writer changes the account in between, EXEC aborts and record() raises
+ConcurrentUpdateError. It never retries, because the retried update would be computed from a stale
+snapshot. The scorer (step 7) drops duplicate deliveries with its dedupe key before record(), so a
+txn_id is recorded at most once.
 """
 
 from collections.abc import Mapping
@@ -36,6 +39,7 @@ from fraudsvc.core.state import (
     MAX_MERCHANTS,
     WINDOW_24H_MS,
     AccountState,
+    ConcurrentUpdateError,
     LastSeen,
     OutOfOrderEventError,
     UnknownAccountError,
@@ -115,36 +119,43 @@ class RedisStateStore:
     def record(self, event: TransactionEvent, amount_ngn_minor: int) -> None:
         account = event.account_id
         ts = to_ms(event.occurred_at)
-        read = self._r.pipeline(transaction=False)
-        read.hmget(self._key(account, "stats"), "n", "mean", "m2")
-        read.hget(self._key(account, "last"), "ts")
-        (n, mean, m2), last_ts = read.execute()
-        if last_ts is not None and ts < int(last_ts):
-            raise OutOfOrderEventError(f"{account}: event time moved backwards")
+        stats_key, last_key = self._key(account, "stats"), self._key(account, "last")
+        with self._r.pipeline(transaction=True) as pipe:
+            # WATCH before the read: if anyone writes either key before EXEC, EXEC aborts.
+            pipe.watch(stats_key, last_key)
+            n, mean, m2 = pipe.hmget(stats_key, "n", "mean", "m2")
+            last_ts = pipe.hget(last_key, "ts")
+            if last_ts is not None and ts < int(last_ts):
+                raise OutOfOrderEventError(f"{account}: event time moved backwards")
 
-        n = 0 if n is None else int(n)
-        mean = 0.0 if mean is None else float(mean)
-        m2 = 0.0 if m2 is None else float(m2)
-        x = log(amount_ngn_minor)  # Welford, line for line as InMemoryStateStore.record
-        n += 1
-        delta = x - mean
-        mean += delta / n
-        m2 += delta * (x - mean)
+            n = 0 if n is None else int(n)
+            mean = 0.0 if mean is None else float(mean)
+            m2 = 0.0 if m2 is None else float(m2)
+            x = log(amount_ngn_minor)  # Welford, line for line as InMemoryStateStore.record
+            n += 1
+            delta = x - mean
+            mean += delta / n
+            m2 += delta * (x - mean)
 
-        pipe = self._r.pipeline(transaction=True)
-        txns = self._key(account, "txns")
-        pipe.zadd(txns, {f"{event.txn_id}:{amount_ngn_minor}": ts})
-        pipe.zremrangebyscore(txns, "-inf", ts - WINDOW_24H_MS)
-        pipe.hset(self._key(account, "stats"), mapping={"n": n, "mean": repr(mean), "m2": repr(m2)})
-        if event.device_id is not None:
-            self._touch(pipe, self._key(account, "devices"), event.device_id, ts, MAX_DEVICES)
-        self._touch(pipe, self._key(account, "merchants"), event.merchant_id, ts, MAX_MERCHANTS)
-        self._touch(pipe, self._key(account, "countries"), event.geo.country, ts, MAX_COUNTRIES)
-        pipe.hset(
-            self._key(account, "last"),
-            mapping={"ts": ts, "lat": repr(event.geo.lat), "lon": repr(event.geo.lon)},
-        )
-        pipe.execute()
+            pipe.multi()
+            txns = self._key(account, "txns")
+            pipe.zadd(txns, {f"{event.txn_id}:{amount_ngn_minor}": ts})
+            pipe.zremrangebyscore(txns, "-inf", ts - WINDOW_24H_MS)
+            pipe.hset(stats_key, mapping={"n": n, "mean": repr(mean), "m2": repr(m2)})
+            if event.device_id is not None:
+                self._touch(pipe, self._key(account, "devices"), event.device_id, ts, MAX_DEVICES)
+            self._touch(pipe, self._key(account, "merchants"), event.merchant_id, ts, MAX_MERCHANTS)
+            self._touch(pipe, self._key(account, "countries"), event.geo.country, ts, MAX_COUNTRIES)
+            pipe.hset(
+                last_key,
+                mapping={"ts": ts, "lat": repr(event.geo.lat), "lon": repr(event.geo.lon)},
+            )
+            try:
+                pipe.execute()
+            except redis.WatchError as exc:  # no retry: see ConcurrentUpdateError
+                raise ConcurrentUpdateError(
+                    f"{account}: another writer changed this account during record()"
+                ) from exc
 
     @staticmethod
     def _touch(pipe: redis.client.Pipeline, key: str, member: str, ts: int, cap: int) -> None:

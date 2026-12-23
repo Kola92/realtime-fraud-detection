@@ -159,8 +159,11 @@ store, and must give identical feature vectors (ADR-007).
   lowest (last seen, key). A Redis sorted set orders equal scores by
   member bytes, so the in-memory store now breaks ties on the smaller key
   too. On the full step 6 population (845,182 events) no set ever
-  reached its cap, so this changed no feature.
-- record() reads stats and the last timestamp in one pipeline, rejects
-  an out-of-order event before writing anything, then writes in one
-  MULTI/EXEC transaction. v1 has one scorer consumer (ADR-003), so no
-  account is written by two processes at once.
+  reached its cap, so this changed no feature, and `FEATURE_VERSION`
+  stays `features-v1`.
+- record() WATCHes the account's stats and last keys, reads them,
+  rejects an out-of-order event before writing anything, then writes in
+  one MULTI/EXEC transaction. If another writer touched either key in
+  between, EXEC aborts and record() raises ConcurrentUpdateError without
+  retrying. One writer per account is a deployment rule: one scorer
+  consumer in v1, sharding by account later (ADR-014 Amendment 1).

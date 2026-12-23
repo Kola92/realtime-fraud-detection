@@ -599,3 +599,64 @@ Sandbox: without `REDIS_URL`, 206 passed and 10 skipped; with it, on
 Redis 7.0.15, 216 passed and 0 skipped; with `REDIS_URL` pointing at a
 closed port, the 10 Redis tests error.
 
+## Entry 18: Chat 2's step 7 review: one writer per account, local-only tests, the slow marker
+
+Chat 2 gave `d960b63` NEEDS WORK with four items. All four are in one
+fix commit.
+
+**1. Lost-update race.** `record()` read the account's stats, computed
+Welford in Python, then wrote in a separate MULTI/EXEC. Two writers on
+one account would each read the same n, mean and M2, and one update
+would vanish without an error. The in-memory store can't race, so the
+parity test was blind to it. The fix is in two parts (ADR-014
+Amendment 1): the topology keeps one writer per account (one consumer
+in v1, sharding by account later), and `record()` now WATCHes the
+stats and last keys so a breach raises `ConcurrentUpdateError` instead
+of corrupting the baseline. No retry, because a retried update would
+be computed from a stale snapshot. The test pauses one client between
+its read and its EXEC (by wrapping the `log()` call that sits there)
+while a second client records; the first must raise and the stored
+state must equal the second's single update. Mutants: WATCH on an
+unrelated key fails the test; retrying on WatchError fails the test.
+
+**2. Local-only Redis tests.** Once the demo database exists, a stray
+`pytest` with its URL in the environment would write and delete keys
+in it. `tests/conftest.py` now stops the session before any test runs
+unless `REDIS_URL` names localhost, 127.0.0.1 or ::1, or
+`FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS=1` is set. The message shows the
+host only, because the URL can hold the password, and a test checks the
+password never appears. Mutants: removing the guard fails a test;
+ignoring the opt-in fails a test. Cleanup was already per test: each
+store gets a fresh `test:<uuid4>:` prefix, and the fixture teardown
+SCANs that prefix and DELs what it finds.
+
+**3. Laptop budget and the slow marker.** Three laptop runs on
+unchanged code took 60.86 s, 55.80 s and 50.00 s, with 6,088, 4,631 and
+5,720 MB free; the 200,000-account category-shares test alone took
+13.4 to 14.0 s of each (between 4.2 and 14.7 s on 14 Dec, depending on load). Chat 2 ruled against
+changing `draw_scenario` in `src/` to save test time, and instead:
+`test_category_shares_over_200k_accounts_match_targets` is marked
+`slow`, skips unless `RUN_SLOW_TESTS=1`, and CI sets it; the same
+session hook that guards `redis` fails the run if any `slow` test
+skipped while it is set. The laptop budget covers the default run.
+
+This reverses the step 5 ruling "don't add a marker that excludes it by
+default". That ruling existed so the test would never stop running. It
+still runs on every push in CI, and a green CI run with 0 skipped is
+part of the merge evidence, so it is enforced on every commit.
+
+The Redis connect timeout in the tests drops from 2 s to 0.5 s. The
+server is always on this machine now, and Windows takes about 2 s to
+refuse a closed localhost port, which made the closed-port rule test
+the laptop's fourth slowest.
+
+**4. ADR-014 as committed.** The four agreed edits were already in
+`3e98d6a`: D4 records the missing TLS with its four mitigations; the
+step 7 merge rule requires the CI summary to show 0 skipped; D3 forbids
+`pull_request_target`; the rules-v2 backlog item names the fresh seed 43
+population (BUILD_LOG Entry 16 and README).
+
+Also from the review: the eviction tie-break replay (0 evictions in
+845,182 events) is in DATA_MODEL Amendment 4, which now states that
+`FEATURE_VERSION` stays `features-v1` because no feature moved.
+
