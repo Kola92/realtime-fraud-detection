@@ -105,3 +105,38 @@ class AccountProfile(_Frozen):
         except (KeyError, ValueError, OSError) as exc:
             raise ValueError("unknown IANA timezone") from exc
         return value
+
+
+class RuleHitOut(_Frozen):
+    code: str
+    severity: str
+    detail: str
+
+
+class FlagReason(StrEnum):
+    RULE = "RULE"
+    MODEL = "MODEL"
+
+
+class ScoredEvent(_Frozen):
+    """What the scorer writes to txn.scored (DATA_MODEL section 6). No label, ever."""
+
+    txn_id: UUID
+    occurred_at: AwareDatetime
+    scored_at: AwareDatetime
+    account_id: AccountId
+    amount_minor: AmountMinor
+    currency: Currency
+    merchant_id: str
+    merchant_category: str
+    channel: Channel
+    geo: Geo
+    features: tuple[float, ...]
+    rule_hits: tuple[RuleHitOut, ...]
+    anomaly_score: float
+    flagged: bool
+    flag_reasons: tuple[FlagReason, ...]
+    model_version: str
+    feature_schema_hash: str
+    rules_version: str
+    score_latency_ms: float

@@ -1145,3 +1145,59 @@ reaches its service container at 127.0.0.1), unless
 `FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS=1`. The message names the host only,
 never the URL, which may carry the password. This keeps the demo
 database (D4) out of reach of a stray `pytest`.
+
+### ADR-014 Amendment 2: the scorer step, the fenced lease and producer backpressure (23 Dec 2026)
+
+Chat 2 approved the stream plan on 23 Dec with six changes (A to F); this records them as built
+in the first two stream commits.
+
+**Problem solved:** Amendment 1 makes one writer per account the rule, but `WATCH` inside
+`record()` can't see a second writer between `load()` and `record()`, and nothing stopped a
+second scorer from starting. Delivery is at-least-once, so a crash or a duplicate could also
+apply an event twice or lose it.
+
+**Decision:**
+- **One transaction per message.** The scorer WATCHes the lease key, the account's `stats` and
+  `last` keys and `dedupe:{txn_id}`, checks the lease token, loads the state, scores, then in
+  one MULTI/EXEC writes the state, `XADD txn.scored`, `SET dedupe:{txn_id}` and
+  `XACK txn.raw scorers <id>` (change A). Everything lands or nothing does: a crash before EXEC
+  leaves the entry pending and redelivery redoes the step; after EXEC the entry is acked. The
+  dedupe mark only matters for a genuine duplicate from the producer side.
+- **The lease, fenced (change C).** `scorer:lease` is taken with `SET NX PX 15000` and a random
+  token; a second scorer that finds it held refuses to start (`LeaseHeldError`). Every step
+  WATCHes the lease key and checks the token before MULTI, so a scorer whose lease lapsed while
+  it stalled can't commit: a token mismatch, or a takeover between the check and EXEC, raises
+  `LeaseLostError`. Like `ConcurrentUpdateError`, it stops the scorer with the message unacked,
+  never dead-lettered, never retried.
+- **Renewal inline.** The scorer renews in its own loop, between messages, never from a
+  thread: a renewal changes the watched lease key and would abort the scorer's own EXEC. Idle
+  reads block for at most 2 s, renewal runs every 5 s, the lease lasts 15 s. Renewal is a Lua
+  compare-and-renew (`GET` equals token, then `PEXPIRE`): one atomic round trip, with no retry
+  loop as a WATCH/MULTI version would need.
+- **A fixed consumer name, `scorer-1` (change F),** separate from the random lease token, so a
+  restarted scorer reads its own pending entries (`XREADGROUP ... 0`) before new ones.
+- **Backpressure on lag plus pending (change E).** Redis 7.0 trims `txn.raw` by MAXLEN whether
+  or not the group has read or acked the entries. The producer reads the scorer group's `lag`
+  and `pending` from XINFO GROUPS and pauses while their sum is at the limit (provisionally
+  5,000 against a MAXLEN of 10,000). A nil `lag` (Redis can't count it, for example after an
+  XDEL) means unknown, so the producer pauses. One producer is the only thing that adds to the
+  backlog, so after a check it may publish (limit minus backlog) entries before checking again.
+- **Truth with its event.** The producer writes `truth:{txn_id}` and the `txn.raw` entry in one
+  MULTI/EXEC, so no published event lacks its label. It stays the only writer of `truth:`.
+- **Provisional TTLs (change B):** dedupe 1 hour; truth 24 hours in the live demo, none in
+  evaluation runs. The measurement amendment sets both from measured memory.
+
+**Traded away:** two more round trips per message (the watched reads run at once), and one
+more command each for WATCH, the lease GET and the dedupe EXISTS, to be counted by the
+measurement. A scorer that stalls past 15 s stops instead of carrying on, and needs a restart.
+
+**What breaks if changed:** dropping the lease WATCH lets a stalled scorer commit after a
+takeover; dropping the token check lets a scorer that lost its lease before a step write
+freely; renewing from a thread aborts the scorer's own steps; a bare `SET NX` dedupe before
+scoring loses the event on a crash; counting lag without pending, or a nil lag as zero, lets
+MAXLEN trim entries the scorer hasn't finished.
+
+**Not covered yet:** an entry that stays pending while 10,000 newer entries are acked would
+still be trimmed, because the backlog count only bounds how many are outstanding, not how old
+they are. The dead-letter commit handles a message that keeps failing, and counts trimmed
+entries that `XAUTOCLAIM` reports as deleted.

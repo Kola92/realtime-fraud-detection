@@ -156,3 +156,15 @@ def load_model(directory: Path):
     import joblib
 
     return joblib.load(path), card
+
+
+@dataclass(frozen=True)
+class LiveModel:
+    """A loaded model as the stream scorer uses it: one row at a time, same maths as batch."""
+
+    model: object
+    threshold: float
+    version: str
+
+    def score(self, vector) -> float:
+        return float(anomaly_scores(self.model, np.asarray([vector], dtype=np.float64))[0])

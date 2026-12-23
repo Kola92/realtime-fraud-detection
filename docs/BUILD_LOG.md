@@ -681,3 +681,39 @@ The first run of `127dcae` on the laptop, after a restart with Teams,
 Outlook and VS Code closed, gave `209 passed, 12 skipped in 33.62s`
 with 5,528 MB available: the counts match; the time doesn't count.
 
+## Entry 20: The stream scorer and the producer (step 7, commits 1 and 2)
+
+Chat 2 approved the stream plan with six changes; ADR-014 Amendment 2
+has the decisions. What was built:
+
+- `core/streams.py`: stream and key names under a prefix, the version-1
+  message format (`v`, `payload`), `InvalidMessageError`, and the group
+  created from id 0 so no entry is missed.
+- `scorer/lease.py`: the lease with a Lua compare-and-renew and
+  compare-and-release.
+- `scorer/consumer.py`: one optimistic transaction per message, the
+  fence, own-pending replay at start, inline renewal, and `ScoredEvent`
+  (DATA_MODEL section 6, now a pydantic model in `core/models.py`).
+- `core/redis_state.py`: `stage_record()`, so the scorer queues the same
+  writes as `record()` inside its own transaction. `record()` and
+  `stage_record()` share one helper, so Welford stays one piece of code.
+- `scorer/model.py`: `LiveModel`, one row at a time through the same
+  `anomaly_scores` as batch.
+- `producer/publisher.py`: truth and event in one transaction, and the
+  lag-plus-pending backpressure.
+
+The stream tests use a small Isolation Forest trained in the test on
+random rows, because `artifacts/` is gitignored and CI can't load the
+evaluation model.
+
+Mutants, each caught: the lease token check removed; the lease key not
+watched; a bare `SET NX` dedupe before the transaction (loses the event
+on a crash); renewal from a background thread; every abort reported as
+a lost lease; backlog counted from lag alone; a nil lag read as zero.
+Removing dedupe from the transaction outright breaks eight tests at
+once, so the bare `SET NX` is the fair mutant.
+
+The commit also includes the own-pending replay at start, which the
+plan placed in the recovery commit, because the crash test needs a
+restarted scorer to find its message.
+

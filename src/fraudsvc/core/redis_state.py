@@ -116,39 +116,26 @@ class RedisStateStore:
             last=LastSeen(int(ts), float(lat), float(lon)),
         )
 
+    def watched_keys(self, account_id: str) -> tuple[str, str]:
+        """The keys every record() writes: watching both sees any other writer on the account."""
+        return self._key(account_id, "stats"), self._key(account_id, "last")
+
     def record(self, event: TransactionEvent, amount_ngn_minor: int) -> None:
         account = event.account_id
-        ts = to_ms(event.occurred_at)
-        stats_key, last_key = self._key(account, "stats"), self._key(account, "last")
+        stats_key, last_key = self.watched_keys(account)
         with self._r.pipeline(transaction=True) as pipe:
             # WATCH before the read: if anyone writes either key before EXEC, EXEC aborts.
             pipe.watch(stats_key, last_key)
             n, mean, m2 = pipe.hmget(stats_key, "n", "mean", "m2")
             last_ts = pipe.hget(last_key, "ts")
-            if last_ts is not None and ts < int(last_ts):
-                raise OutOfOrderEventError(f"{account}: event time moved backwards")
-
-            n = 0 if n is None else int(n)
-            mean = 0.0 if mean is None else float(mean)
-            m2 = 0.0 if m2 is None else float(m2)
-            x = log(amount_ngn_minor)  # Welford, line for line as InMemoryStateStore.record
-            n += 1
-            delta = x - mean
-            mean += delta / n
-            m2 += delta * (x - mean)
-
-            pipe.multi()
-            txns = self._key(account, "txns")
-            pipe.zadd(txns, {f"{event.txn_id}:{amount_ngn_minor}": ts})
-            pipe.zremrangebyscore(txns, "-inf", ts - WINDOW_24H_MS)
-            pipe.hset(stats_key, mapping={"n": n, "mean": repr(mean), "m2": repr(m2)})
-            if event.device_id is not None:
-                self._touch(pipe, self._key(account, "devices"), event.device_id, ts, MAX_DEVICES)
-            self._touch(pipe, self._key(account, "merchants"), event.merchant_id, ts, MAX_MERCHANTS)
-            self._touch(pipe, self._key(account, "countries"), event.geo.country, ts, MAX_COUNTRIES)
-            pipe.hset(
-                last_key,
-                mapping={"ts": ts, "lat": repr(event.geo.lat), "lon": repr(event.geo.lon)},
+            self._stage(
+                pipe,
+                event,
+                amount_ngn_minor,
+                0 if n is None else int(n),
+                0.0 if mean is None else float(mean),
+                0.0 if m2 is None else float(m2),
+                None if last_ts is None else int(last_ts),
             )
             try:
                 pipe.execute()
@@ -156,6 +143,65 @@ class RedisStateStore:
                 raise ConcurrentUpdateError(
                     f"{account}: another writer changed this account during record()"
                 ) from exc
+
+    def stage_record(
+        self,
+        pipe: redis.client.Pipeline,
+        event: TransactionEvent,
+        amount_ngn_minor: int,
+        state: AccountState,
+    ) -> None:
+        """Queue record()'s writes on a caller's pipeline, from a state the caller loaded.
+
+        For the scorer (step 7): the caller WATCHes watched_keys() before load(), so its whole
+        load, score and write step is one optimistic transaction (ADR-014 Amendment 1). The
+        pipeline must not be in MULTI yet; this puts it there. Nothing is executed here.
+        """
+        self._stage(
+            pipe,
+            event,
+            amount_ngn_minor,
+            state.n,
+            state.mean,
+            state.m2,
+            None if state.last is None else state.last.ts_ms,
+        )
+
+    def _stage(
+        self,
+        pipe: redis.client.Pipeline,
+        event: TransactionEvent,
+        amount_ngn_minor: int,
+        n: int,
+        mean: float,
+        m2: float,
+        last_ts: int | None,
+    ) -> None:
+        account = event.account_id
+        ts = to_ms(event.occurred_at)
+        if last_ts is not None and ts < last_ts:
+            raise OutOfOrderEventError(f"{account}: event time moved backwards")
+
+        x = log(amount_ngn_minor)  # Welford, line for line as InMemoryStateStore.record
+        n += 1
+        delta = x - mean
+        mean += delta / n
+        m2 += delta * (x - mean)
+
+        stats_key, last_key = self.watched_keys(account)
+        pipe.multi()
+        txns = self._key(account, "txns")
+        pipe.zadd(txns, {f"{event.txn_id}:{amount_ngn_minor}": ts})
+        pipe.zremrangebyscore(txns, "-inf", ts - WINDOW_24H_MS)
+        pipe.hset(stats_key, mapping={"n": n, "mean": repr(mean), "m2": repr(m2)})
+        if event.device_id is not None:
+            self._touch(pipe, self._key(account, "devices"), event.device_id, ts, MAX_DEVICES)
+        self._touch(pipe, self._key(account, "merchants"), event.merchant_id, ts, MAX_MERCHANTS)
+        self._touch(pipe, self._key(account, "countries"), event.geo.country, ts, MAX_COUNTRIES)
+        pipe.hset(
+            last_key,
+            mapping={"ts": ts, "lat": repr(event.geo.lat), "lon": repr(event.geo.lon)},
+        )
 
     @staticmethod
     def _touch(pipe: redis.client.Pipeline, key: str, member: str, ts: int, cap: int) -> None:
