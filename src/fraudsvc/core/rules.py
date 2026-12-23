@@ -72,13 +72,17 @@ def _hit(code: str, name: str, severity: Severity, detail: str) -> RuleHit:
 
 def r001_velocity_burst(event: TransactionEvent, profile: AccountProfile, f: Features):
     if f["count_1h"] >= VELOCITY_BURST_COUNT_1H:
-        return _hit("R001", "VELOCITY_BURST", Severity.HIGH, f"{int(f['count_1h'])} prior txns in 1h")
+        return _hit(
+            "R001", "VELOCITY_BURST", Severity.HIGH, f"{int(f['count_1h'])} prior txns in 1h"
+        )
     return None
 
 
 def r002_impossible_travel(event: TransactionEvent, profile: AccountProfile, f: Features):
     if f["log_geo_velocity_kmh"] > IMPOSSIBLE_SPEED_LOG:
-        return _hit("R002", "IMPOSSIBLE_TRAVEL", Severity.HIGH, "location jump faster than 900 km/h")
+        return _hit(
+            "R002", "IMPOSSIBLE_TRAVEL", Severity.HIGH, "location jump faster than 900 km/h"
+        )
     return None
 
 
@@ -95,9 +99,7 @@ def r003_card_testing(event: TransactionEvent, profile: AccountProfile, f: Featu
 
 
 def r004_takeover_pattern(event: TransactionEvent, profile: AccountProfile, f: Features):
-    away = (
-        f["is_foreign_country"] == 1.0 or f["log_home_distance_km"] > TAKEOVER_HOME_DISTANCE_LOG
-    )
+    away = f["is_foreign_country"] == 1.0 or f["log_home_distance_km"] > TAKEOVER_HOME_DISTANCE_LOG
     if f["is_new_device"] == 1.0 and away and f["amount_zscore"] >= TAKEOVER_ZSCORE:
         return _hit(
             "R004",

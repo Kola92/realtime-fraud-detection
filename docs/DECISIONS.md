@@ -1201,3 +1201,46 @@ MAXLEN trim entries the scorer hasn't finished.
 still be trimmed, because the backlog count only bounds how many are outstanding, not how old
 they are. The dead-letter commit handles a message that keeps failing, and counts trimmed
 entries that `XAUTOCLAIM` reports as deleted.
+
+### ADR-014 Amendment 3: dead letters, retries and recovery (23 Dec 2026)
+
+Chat 2's change D and its commit 1+2 review, as built in the dead-letter commit.
+
+**Problem solved:** a message that can't be scored must not block the stream or be retried
+forever, and a message that is fine must not be dead-lettered because the scorer kept
+crashing.
+
+**Decision:**
+- **Straight to `txn.dead`:** a message that isn't a valid version-1 event, names an unknown
+  account, or arrives out of event-time order. No retry can fix these.
+- **Counted failures, retried in place.** Any other exception from a step increments
+  `fail:{txn_id}` (INCR, 24 h TTL) and the step is retried at once. On the third counted
+  failure the message goes to `txn.dead`. The plan had the retry come back through
+  XAUTOCLAIM; building it showed why that is wrong. By the time a claim returns the message,
+  later events of the same account are already scored, so the retry is out of order and would
+  be dead-lettered for the wrong reason. Retrying in place keeps per-account order. The counter
+  is in Redis, so a crash between tries doesn't reset it.
+- **Never counted:** `LeaseLostError`, `ConcurrentUpdateError`, and Redis being unreachable.
+  They stop the scorer. The `XPENDING` delivery count goes into the dead entry as a log field
+  only, so scorer restarts can't dead-letter a good message.
+- **Each move is one fenced MULTI/EXEC:** WATCH the lease, check the token, then `XADD
+  txn.dead` (source id, original payload and version, reason, error, failures, deliveries),
+  `XACK txn.raw` and `DEL fail:{txn_id}`.
+- **A missing lease key is a lost lease.** The compare-and-renew script returns 0 when the key
+  is gone, and the scorer stops with `LeaseLostError`. It never sets the key again; only a
+  fresh start, through `SET NX`, may take it.
+- **XAUTOCLAIM every 30 s, for entries idle 60 s,** to the fixed consumer name. It is the
+  safety net for entries left under another consumer name. Entries it reports as already
+  deleted (trimmed by MAXLEN while pending) are logged and counted in `trimmed_claims`; the
+  end-to-end tests assert 0.
+- **The out-of-order check runs before the features,** not only in `stage_record()`. The
+  feature function assumes time moves forward and raised a math domain error first, which
+  would have been counted as a failure instead of dead-lettered as out of order.
+
+**Traded away:** a message that fails for a passing reason gets three quick tries, not three
+spaced ones. Dead-lettering is final in v1: nothing replays `txn.dead`.
+
+**What breaks if changed:** counting deliveries dead-letters good messages after three
+crashes; counting the stop errors does the same for a deployment fault; retrying through
+XAUTOCLAIM turns a passing failure into a wrong out-of-order dead letter; re-acquiring a
+missing lease lets a stalled scorer take the lease back from one that is just starting.

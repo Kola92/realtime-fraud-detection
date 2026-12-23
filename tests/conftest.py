@@ -129,3 +129,19 @@ def redis_prefix(redis_client):
 def redis_store(redis_client, redis_prefix):
     """A state store under the test's own prefix (see redis_prefix for the cleanup)."""
     return RedisStateStore(redis_client, redis_prefix)
+
+
+@pytest.fixture(scope="session")
+def model(redis_client):
+    """A small Isolation Forest fitted on random rows, for the stream tests' mechanics. It
+    depends on redis_client so a laptop run skips before scikit-learn is imported. The
+    evaluation model in artifacts/ is gitignored, so CI could not load it anyway."""
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
+
+    from fraudsvc.core.features import FEATURE_NAMES
+    from fraudsvc.scorer.model import LiveModel
+
+    rows = np.random.default_rng(7).normal(size=(300, len(FEATURE_NAMES)))
+    forest = IsolationForest(n_estimators=20, max_samples=64, random_state=7).fit(rows)
+    return LiveModel(forest, threshold=0.55, version="test-model")

@@ -62,7 +62,9 @@ def generate_account_events(hp: HiddenProfile, config: GeneratorConfig) -> list[
     jitter = np.clip(rng.normal(0.0, JITTER_SD_DEG, size=(n, 2)), -JITTER_MAX_DEG, JITTER_MAX_DEG)
     uuid_bytes = rng.bytes(16 * n)
 
-    ngn = hp.median_amount_ngn * CHANNEL_AMOUNT_MULTIPLIER[channel_idx] * np.exp(hp.amount_sigma * z)
+    ngn = (
+        hp.median_amount_ngn * CHANNEL_AMOUNT_MULTIPLIER[channel_idx] * np.exp(hp.amount_sigma * z)
+    )
     ngn_minor = np.clip(np.rint(ngn * 100), MIN_AMOUNT_MINOR, MAX_AMOUNT_MINOR)
     usd_minor = np.clip(
         np.rint(ngn / FX_TO_NGN[Currency.USD] * 100), MIN_AMOUNT_MINOR, MAX_AMOUNT_MINOR
