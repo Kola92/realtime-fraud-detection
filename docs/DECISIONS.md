@@ -1179,7 +1179,8 @@ apply an event twice or lose it.
 - **Backpressure on lag plus pending (change E).** Redis 7.0 trims `txn.raw` by MAXLEN whether
   or not the group has read or acked the entries. The producer reads the scorer group's `lag`
   and `pending` from XINFO GROUPS and pauses while their sum is at the limit (provisionally
-  5,000 against a MAXLEN of 10,000). A nil `lag` (Redis can't count it, for example after an
+  5,000 against a MAXLEN of 10,000, a margin of 5,000 entries; `MAXLEN ~ N` never trims
+  below N, so a limit under MAXLEN keeps every outstanding entry). A nil `lag` (Redis can't count it, for example after an
   XDEL) means unknown, so the producer pauses. One producer is the only thing that adds to the
   backlog, so after a check it may publish (limit minus backlog) entries before checking again.
 - **Truth with its event.** The producer writes `truth:{txn_id}` and the `txn.raw` entry in one
@@ -1244,3 +1245,58 @@ spaced ones. Dead-lettering is final in v1: nothing replays `txn.dead`.
 crashes; counting the stop errors does the same for a deployment fault; retrying through
 XAUTOCLAIM turns a passing failure into a wrong out-of-order dead letter; re-acquiring a
 missing lease lets a stalled scorer take the lease back from one that is just starting.
+
+### ADR-014 Amendment 4: measured costs, the demo limits and the TTLs (23 Dec 2026)
+
+Replaces the estimates in this ADR (about 22 commands per transaction) and confirms or
+replaces the provisional D5 ceilings and the Amendment 2 TTLs. Measured with
+`scripts/measure_redis.py` on the sandbox's Redis 7.0.15, 100 accounts x 20 days (4,636
+events, 297 of them labelled), model trained as in the end-to-end test. A 50 x 60 run (6,475
+events) gave the same commands per event and 2,005 B per account.
+
+| Measure | Value |
+|---|---|
+| Producer commands per event | 3.13 (MULTI, XADD, EXEC; HSET and EXPIRE for a labelled event) |
+| Scorer commands per event | 24.14 |
+| Both, per transaction | 27.27 |
+| Idle scorer | 1.03 commands a second (XREADGROUP every 2 s, the renewal script every 5 s, XAUTOCLAIM every 30 s) |
+| Scoring time per event (sandbox) | 14.2 ms, most of it scikit-learn scoring one row with 200 trees |
+| Account state, per account | 1,922 B after 20 days, 2,005 B after 60 (bounded by the 24 h window and the recency caps) |
+| Dedupe key / truth hash, each | 136 B / 236 B |
+| `txn.raw` / `txn.scored` / `txn.dead` full at MAXLEN | 3.89 MB / 1.68 MB / 1.04 MB (6.61 MB together) |
+| Dedupe keys at 1 transaction a second, 1 h TTL | 0.47 MB |
+| Truth hashes at 1 transaction a second, 24 h TTL, 6.4% labelled | 1.25 MB |
+| Server baseline `used_memory` | 1.06 MB |
+| Connections in use | 3 (scorer 2, producer 1) |
+
+Scorer commands by kind, per event: 4 `ZRANGE` (load), about 3.5 `ZADD` and 2.5
+`ZREMRANGEBYRANK` (state writes and recency caps), 2 `HMGET`, 2 `HSET`, 1 each of `WATCH`,
+`GET` (lease), `EXISTS` (dedupe), `HGETALL` (profile), `MULTI`, `ZREMRANGEBYSCORE`, `XADD`,
+`SET`, `XACK`, `EXEC`, and 0.1 `XREADGROUP`.
+
+**Decisions:**
+- **Demo rate: at most 2 transactions a second,** paced by the producer. At 27.3 commands
+  each plus about 1.5 a second of idle reads (the scorer's 1.03 and the API's blocking reads,
+  to be measured at step 8), 2 a second is about 56 commands a second, inside the 60 a second
+  ceiling (D5) of the 100 ops/sec tier. 1 a second (about 29) is the default.
+- **Demo population: at most 2,000 accounts.** With full streams, dedupe and truth at 1 a
+  second, the dataset is about 12.0 MB for 2,000 accounts plus 1.06 MB of baseline, inside
+  the 20 MB ceiling. 6,000 accounts would be about 20.4 MB, over it.
+- **TTLs confirmed:** dedupe 1 hour, demo truth 24 hours, evaluation truth none. Together they
+  cost 1.7 MB at 1 a second, so the truth TTL stays at Amendment 3's 24 hours and DATA_MODEL
+  needs no Amendment 5. The failure counter's 24 h TTL is negligible (only failing messages).
+- **Connections:** 3 in use against the 10 ceiling. Every service entry point will set
+  `max_connections` on its pool when the processes get their entry points at step 8.
+- **Backlog:** limit 5,000 against MAXLEN 10,000. At 1 a second the producer pauses after the
+  scorer has been down for about 83 minutes, and nothing outstanding can be trimmed before
+  that.
+
+**Traded away:** the profile is read from Redis on every event (one `HGETALL`); caching it in
+the scorer would save one command per event but adds a cache to keep correct, so it waits
+until the command budget needs it.
+
+**What breaks if changed:** a demo rate over about 2 a second, or idle loops added without
+counting, passes the 100 ops/sec tier's limit; a population near 6,000 accounts or longer
+TTLs pass the 30 MB database; a TTL shorter than the duplicate window lets a late duplicate
+through.
+
