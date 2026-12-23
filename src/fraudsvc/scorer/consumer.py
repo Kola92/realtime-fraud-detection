@@ -13,9 +13,17 @@ One writer per account is the rule, and this module is where it is enforced:
 
 The dedupe mark covers a genuine duplicate from the producer. A crash before EXEC leaves nothing
 written, so redelivery redoes the step; after EXEC the entry is already acked.
+
+Dead letters (Chat 2, change D). A message that can never be scored goes straight to txn.dead:
+not a valid event, an unknown account, or out of event-time order. Any other failure is counted
+in fail:{txn_id} and retried at once; on its third counted failure it goes to txn.dead. The
+counter lives in Redis, so a crash between tries doesn't reset it. The stop-the-scorer errors (a lost lease, a second writer,
+Redis itself unreachable) are never counted, so restarts can't dead-letter a good message. Every
+move to txn.dead is one fenced MULTI/EXEC: the dead entry, the XACK and the counter's removal.
 """
 
 import json
+import logging
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,11 +37,18 @@ from fraudsvc.core.fx import to_ngn_minor
 from fraudsvc.core.models import FlagReason, RuleHitOut, ScoredEvent
 from fraudsvc.core.redis_state import RedisStateStore
 from fraudsvc.core.rules import evaluate_rules
-from fraudsvc.core.state import ConcurrentUpdateError
+from fraudsvc.core.state import (
+    ConcurrentUpdateError,
+    OutOfOrderEventError,
+    UnknownAccountError,
+    to_ms,
+)
 from fraudsvc.core.streams import (
     GROUP,
+    MAXLEN_DEAD,
     MAXLEN_SCORED,
     SCHEMA_VERSION,
+    InvalidMessageError,
     StreamNames,
     decode_event,
     ensure_group,
@@ -43,6 +58,22 @@ from fraudsvc.scorer.lease import BLOCK_MS, RENEW_EVERY_MS, Lease, LeaseLostErro
 CONSUMER_NAME = "scorer-1"  # fixed, so a restarted scorer finds its own pending entries
 DEDUPE_TTL_S = 3_600  # provisional until the step 7 measurement (Chat 2, change B)
 BATCH = 10
+MAX_FAILURES = 3  # counted processing failures before a message is dead-lettered
+FAIL_TTL_S = 86_400
+CLAIM_EVERY_MS = 30_000
+CLAIM_MIN_IDLE_MS = 60_000
+
+log = logging.getLogger(__name__)
+
+# Errors that mean "this scorer must stop", not "this message is bad". Never counted, never
+# dead-lettered; the message stays pending for the next scorer.
+STOP_ERRORS = (LeaseLostError, ConcurrentUpdateError, redis.ConnectionError, redis.TimeoutError)
+# Messages no retry can fix: straight to txn.dead.
+_IMMEDIATE = {
+    InvalidMessageError: "invalid",
+    UnknownAccountError: "unknown_account",
+    OutOfOrderEventError: "out_of_order",
+}
 
 
 class Model(Protocol):
@@ -55,6 +86,7 @@ class Model(Protocol):
 class Outcome(StrEnum):
     SCORED = "scored"
     DUPLICATE = "duplicate"
+    DEAD = "dead"  # moved to txn.dead
 
 
 @dataclass(frozen=True)
@@ -64,6 +96,8 @@ class ScorerConfig:
     block_ms: int = BLOCK_MS
     renew_every_ms: int = RENEW_EVERY_MS
     batch: int = BATCH
+    claim_every_ms: int = CLAIM_EVERY_MS
+    claim_min_idle_ms: int = CLAIM_MIN_IDLE_MS
 
 
 class Scorer:
@@ -83,14 +117,16 @@ class Scorer:
         self._config = config or ScorerConfig()
         self.lease = lease or Lease(client, names.lease)
         self._renewed_at = 0.0
+        self._claimed_at = 0.0
         self._replay_own = True
+        self.trimmed_claims = 0  # pending entries XAUTOCLAIM found already deleted by MAXLEN
 
     # ------------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
         ensure_group(self._r, self._names)
         self.lease.acquire()
-        self._renewed_at = time.monotonic()
+        self._renewed_at = self._claimed_at = time.monotonic()
 
     def stop(self) -> None:
         self.lease.release()
@@ -102,8 +138,15 @@ class Scorer:
             self._renewed_at = time.monotonic()
 
     def poll_once(self) -> int:
-        """Read and process one batch. Own pending entries first after a start, then new ones."""
+        """Read and process one batch. Own pending entries first after a start, then new ones.
+        Stale pending entries (a failed message, or one left by a dead scorer) come back through
+        XAUTOCLAIM every claim_every_ms."""
         self.renew_if_due()
+        if (time.monotonic() - self._claimed_at) * 1000 >= self._config.claim_every_ms:
+            processed = self.claim_stale()
+            self._claimed_at = time.monotonic()
+            if processed:
+                return processed
         if self._replay_own:
             reply = self._r.xreadgroup(
                 GROUP, self._config.consumer, {self._names.raw: "0"}, count=self._config.batch
@@ -121,9 +164,101 @@ class Scorer:
             )
             entries = reply[0][1] if reply else []
         for entry_id, fields in entries:
-            self.step(entry_id, fields)
+            self.handle(entry_id, fields)
             self.renew_if_due()
         return len(entries)
+
+    def claim_stale(self) -> int:
+        """XAUTOCLAIM pending entries idle for claim_min_idle_ms, to this scorer, and process
+        them. Entries already trimmed out of the stream are counted, never silently dropped."""
+        _, claimed, deleted = self._r.xautoclaim(
+            self._names.raw,
+            GROUP,
+            self._config.consumer,
+            min_idle_time=self._config.claim_min_idle_ms,
+            start_id="0-0",
+            count=self._config.batch,
+        )
+        if deleted:
+            self.trimmed_claims += len(deleted)
+            log.error(
+                "XAUTOCLAIM found %d pending entries already trimmed: %s", len(deleted), deleted
+            )
+        for entry_id, fields in claimed:
+            self.handle(entry_id, fields)
+            self.renew_if_due()
+        return len(claimed)
+
+    def handle(self, entry_id: bytes | str, fields: dict) -> Outcome:
+        """step(), with the dead-letter rules around it.
+
+        A counted failure is retried at once, in place, not left for XAUTOCLAIM: by the time a
+        claim brings it back, later events of the same account would already be scored and the
+        retry would be out of order. Retrying in place keeps per-account order."""
+        while True:
+            try:
+                return self.step(entry_id, fields)
+            except STOP_ERRORS:
+                raise
+            except tuple(_IMMEDIATE) as exc:
+                reason = next(r for kind, r in _IMMEDIATE.items() if isinstance(exc, kind))
+                self._dead_letter(entry_id, fields, reason, exc, failures=0)
+                return Outcome.DEAD
+            except Exception as exc:  # noqa: BLE001 - the dead-letter boundary: any other failure counts
+                fail_key = self._names.fail(decode_event(fields).txn_id)
+                with self._r.pipeline(transaction=True) as pipe:
+                    pipe.incr(fail_key)
+                    pipe.expire(fail_key, FAIL_TTL_S)
+                    failures, _ = pipe.execute()
+                log.warning(
+                    "step failed (%d of %d) for %s: %r", failures, MAX_FAILURES, entry_id, exc
+                )
+                if failures >= MAX_FAILURES:
+                    self._dead_letter(entry_id, fields, "failed", exc, failures=failures)
+                    return Outcome.DEAD
+
+    def _dead_letter(
+        self, entry_id: bytes | str, fields: dict, reason: str, exc: Exception, failures: int
+    ) -> None:
+        """Move one entry to txn.dead: the dead entry, the XACK and the counter's removal in one
+        fenced MULTI/EXEC. The XPENDING delivery count is recorded for the log only."""
+        names = self._names
+        text = {_text(k): _text(v) for k, v in fields.items()}
+        info = self._r.xpending_range(names.raw, GROUP, min=entry_id, max=entry_id, count=1)
+        deliveries = info[0]["times_delivered"] if info else 0
+        try:
+            fail_key = names.fail(decode_event(fields).txn_id)
+        except InvalidMessageError:
+            fail_key = None
+        with self._r.pipeline(transaction=True) as pipe:
+            pipe.watch(names.lease)
+            if not self.lease.holds(pipe.get(names.lease)):
+                raise LeaseLostError(f"{names.lease} is no longer held by this scorer")
+            pipe.multi()
+            pipe.xadd(
+                names.dead,
+                {
+                    "v": SCHEMA_VERSION,
+                    "source_id": _text(entry_id),
+                    "payload": text.get("payload", ""),
+                    "source_v": text.get("v", ""),
+                    "reason": reason,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                    "failures": str(failures),
+                    "deliveries": str(deliveries),
+                },
+                maxlen=MAXLEN_DEAD,
+                approximate=True,
+            )
+            pipe.xack(names.raw, GROUP, entry_id)
+            if fail_key is not None:
+                pipe.delete(fail_key)
+            try:
+                pipe.execute()
+            except redis.WatchError as exc_watch:
+                raise LeaseLostError(
+                    f"{names.lease} moved during a dead-letter move"
+                ) from exc_watch
 
     # ------------------------------------------------------------------ one message
 
@@ -145,6 +280,9 @@ class Scorer:
 
             profile = self._store.get_profile(account)
             state = self._store.load(account)
+            if state.last is not None and to_ms(event.occurred_at) < state.last.ts_ms:
+                # Checked before the features, which assume time only moves forward.
+                raise OutOfOrderEventError(f"{account}: event time moved backwards")
             vector = compute_features(event, profile, state)
             verdict = evaluate_rules(event, profile, vector)
             score = self._model.score(vector)
@@ -203,6 +341,10 @@ class Scorer:
             raise ConcurrentUpdateError(
                 f"{account}: another writer changed this account during the scorer step"
             ) from exc
+
+
+def _text(value: bytes | str) -> str:
+    return value.decode() if isinstance(value, bytes) else value
 
 
 def scored_payload(fields: dict) -> dict:

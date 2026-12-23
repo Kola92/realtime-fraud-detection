@@ -717,3 +717,38 @@ The commit also includes the own-pending replay at start, which the
 plan placed in the recovery commit, because the crash test needs a
 restarted scorer to find its message.
 
+## Entry 21: Dead letters and recovery (step 7, commit 3)
+
+ADR-014 Amendment 3 has the rules. Two things changed from the plan
+while building it:
+
+- **Retries happen in place, not through XAUTOCLAIM.** The first
+  version left a failed message pending for XAUTOCLAIM to bring back.
+  The poison-message test showed the problem: by the time the claim
+  returned it, the account's next event had been scored, so the retry
+  was out of order and went to `txn.dead` as `out_of_order` instead of
+  `failed`. A passing failure would have been lost the same way.
+- **The out-of-order check moved ahead of the features.** An event older
+  than the account's last one made `compute_features` raise a math domain
+  error before `stage_record()` could reject it, so it was counted as a
+  failure. The scorer now checks event time against the loaded state
+  first.
+
+Tests (all marked `redis`): a poison message is tried exactly three
+times and dead-lettered with its payload and error, while the account's
+later event is still scored after it; the failure count survives a
+crash and restart; a good message killed three times by restarts is
+scored once and never dead-lettered; invalid, unknown-account and
+out-of-order messages go straight to `txn.dead`; a stop error leaves no
+failure count; a dead-letter move by a scorer that lost its lease writes
+nothing; a lease expired by hand between messages stops the scorer at
+its next renewal, with nothing more written; XAUTOCLAIM brings back an
+entry left by a dead consumer, and counts one that was already trimmed.
+
+Mutants, each caught: counting deliveries instead of failures; renewal
+re-acquiring a missing lease; an unfenced dead-letter move; counting the
+stop errors; retrying the no-retry cases; not counting trimmed claims.
+
+The stream tests' small model moved into `tests/conftest.py` as a shared
+fixture.
+

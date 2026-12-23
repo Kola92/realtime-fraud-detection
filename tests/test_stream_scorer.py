@@ -8,12 +8,11 @@ the evaluation model in artifacts/ is gitignored, so CI could not load it anyway
 import time
 from datetime import timedelta
 
-import numpy as np
 import pytest
 from test_state import T0, make_event
 
 import fraudsvc.scorer.consumer as consumer_module
-from fraudsvc.core.features import FEATURE_NAMES, FeatureExtractor
+from fraudsvc.core.features import FeatureExtractor
 from fraudsvc.core.models import AccountProfile
 from fraudsvc.core.redis_state import RedisStateStore
 from fraudsvc.core.rules import evaluate_rules
@@ -21,7 +20,6 @@ from fraudsvc.core.state import ConcurrentUpdateError, InMemoryStateStore
 from fraudsvc.core.streams import GROUP, StreamNames, encode_event
 from fraudsvc.scorer.consumer import Outcome, Scorer, ScorerConfig, scored_payload
 from fraudsvc.scorer.lease import Lease, LeaseHeldError, LeaseLostError
-from fraudsvc.scorer.model import LiveModel
 
 pytestmark = pytest.mark.redis
 
@@ -36,15 +34,6 @@ PROFILE = AccountProfile(
 )
 
 
-@pytest.fixture(scope="module")
-def model(redis_client):  # depends on redis_client so a laptop run skips before sklearn loads
-    from sklearn.ensemble import IsolationForest
-
-    rows = np.random.default_rng(7).normal(size=(300, len(FEATURE_NAMES)))
-    forest = IsolationForest(n_estimators=20, max_samples=64, random_state=7).fit(rows)
-    return LiveModel(forest, threshold=0.55, version="test-model")
-
-
 @pytest.fixture
 def env(redis_client, redis_prefix, model):
     names = StreamNames(redis_prefix)
@@ -53,6 +42,10 @@ def env(redis_client, redis_prefix, model):
     scorer = Scorer(redis_client, store, model, names)
     scorer.start()
     return redis_client, names, store, scorer
+
+
+class Killed(BaseException):
+    """A process kill: not an Exception, so no handler in the scorer can catch it."""
 
 
 def new_scorer(client, names, model, **config):
@@ -135,10 +128,10 @@ def test_a_crash_before_exec_writes_nothing_and_the_restart_scores_it_once(env, 
     publish(client, names, event)
 
     def crash():
-        raise RuntimeError("killed mid-step")
+        raise Killed("killed mid-step")
 
     pause_inside_step(monkeypatch, crash)
-    with pytest.raises(RuntimeError, match="killed mid-step"):
+    with pytest.raises(Killed):
         scorer.poll_once()
     nothing_written(client, names, store, event)
     assert pending(client, names) == 1

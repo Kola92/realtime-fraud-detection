@@ -49,6 +49,9 @@ class StreamNames:
     def dedupe(self, txn_id: object) -> str:
         return f"{self.prefix}dedupe:{txn_id}"
 
+    def fail(self, txn_id: object) -> str:
+        return f"{self.prefix}fail:{txn_id}"
+
 
 def encode_event(event: TransactionEvent) -> dict[str, str]:
     return {"v": SCHEMA_VERSION, "payload": event.model_dump_json()}

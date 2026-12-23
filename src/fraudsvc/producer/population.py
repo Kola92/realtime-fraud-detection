@@ -30,7 +30,9 @@ UTILITIES = tuple(Merchant(f"util_{m}_{i:02d}", m) for m in ("4814", "4900") for
 
 # RFC 5737 documentation ranges: IPv4-looking addresses that point at no real network.
 DOC_IPS = tuple(
-    f"{prefix}.{host}" for prefix in ("192.0.2", "198.51.100", "203.0.113") for host in range(1, 255)
+    f"{prefix}.{host}"
+    for prefix in ("192.0.2", "198.51.100", "203.0.113")
+    for host in range(1, 255)
 )
 
 # Relative activity by local hour (0 to 23): quiet nights, midday and evening peaks.

@@ -14,9 +14,7 @@ def run_pipeline():
     for hp in population:
         store.put_profile(hp.profile)
     extractor = FeatureExtractor(store)
-    return [
-        (e.txn_id, extractor.process(e)) for e in iter_normal_transactions(population, CFG)
-    ]
+    return [(e.txn_id, extractor.process(e)) for e in iter_normal_transactions(population, CFG)]
 
 
 def test_every_vector_is_complete_and_finite():
