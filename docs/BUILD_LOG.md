@@ -752,3 +752,39 @@ stop errors; retrying the no-retry cases; not counting trimmed claims.
 The stream tests' small model moved into `tests/conftest.py` as a shared
 fixture.
 
+## Entry 22: End to end through the streams, crashes and the truth keys (step 7, commit 4)
+
+`tests/test_stream_end_to_end.py` (marked `redis`) runs every event of a
+population through the producer, `txn.raw`, the scorer and `txn.scored`,
+then checks the result against the in-memory path: every txn_id scored
+exactly once, the same features, rule flags and model scores (compared
+exactly, not approximately), and each account's final state equal to an
+in-memory replay. No dead letters, nothing pending, and XAUTOCLAIM's
+trimmed-entry count at 0.
+
+- **Clean run:** 50 accounts x 20 days, with the model trained in the
+  test on a separate 200 x 20 population (seed 43), because
+  `artifacts/` is gitignored.
+- **Crash points,** each on 10 accounts x 20 days, killed a third of the
+  way in and restarted: before EXEC, after EXEC, and between EXEC and the
+  next read. The kill is a `BaseException`, so no handler in the scorer
+  can catch it, the way a real kill can't be caught.
+- **Stall and takeover:** scorer A stalls mid-step, its lease lapses,
+  scorer B starts and drains everything including A's message, and A's
+  EXEC aborts with `LeaseLostError`. Every txn_id is still scored once.
+- **The scorer never touches `truth:`.** The labels now live in the same
+  Redis as the scorer's inputs, so the import-boundary test alone can't
+  cover it. The clean run's scorer connects with `CLIENT SETNAME
+  scorer-1`, a separate connection runs MONITOR for the whole run, and
+  the test asserts no command from the scorer's connections names a
+  `truth:` key, while checking MONITOR did see the producer write them.
+  Mutant: one `HGET truth:<id> is_fraud` in `Scorer.step()`. The test
+  fails and prints the commands.
+
+The clean run lifts the `txn.scored` cap for the test, because 50 x 20
+writes more than the 2,000 entries the stream keeps in service.
+
+Cost: one scored event takes about 10 ms in the sandbox, most of it
+scikit-learn scoring a single row with 200 trees. The clean run takes
+about 33 s under MONITOR.
+
