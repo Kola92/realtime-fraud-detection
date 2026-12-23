@@ -660,3 +660,24 @@ Also from the review: the eviction tie-break replay (0 evictions in
 845,182 events) is in DATA_MODEL Amendment 4, which now states that
 `FEATURE_VERSION` stays `features-v1` because no feature moved.
 
+## Entry 19: Which laptop runs count against the 30 s budget
+
+Chat 2 passed `127dcae` on the code. Its laptop runs kept landing over
+budget on unchanged code, and the suite's time roughly doubles when the
+laptop is short of memory: the four runs on this branch had 4,631 to
+6,088 MB available, against about 7 GB on 14 Dec, when the suite ran in
+21 to 23 s. Throwing runs out case by case wasn't working, so the rule
+is now fixed (Chat 2, 23 Dec):
+
+- A laptop suite run counts against the 30 s budget only if `systeminfo`
+  shows at least 7,000 MB available just before it.
+- A run below that is still reported, and its counts must still match,
+  but its time doesn't count either way.
+- If a qualifying run is over 30 s, the next fix is the already-approved
+  module-scoped fixture refactor of `test_injection.py` (shared streams
+  for the same-seed and draw-frequency tests). No `src/` change.
+
+The first run of `127dcae` on the laptop, after a restart with Teams,
+Outlook and VS Code closed, gave `209 passed, 12 skipped in 33.62s`
+with 5,528 MB available: the counts match; the time doesn't count.
+
