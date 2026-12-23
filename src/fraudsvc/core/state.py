@@ -40,6 +40,14 @@ class UnknownAccountError(KeyError):
     """Raised when an event references an account with no stored profile."""
 
 
+class ConcurrentUpdateError(RuntimeError):
+    """Raised when another writer changed an account between record()'s read and its write.
+
+    A correct feature needs one writer per account at a time (ADR-014 Amendment 1), so this is a
+    deployment fault to surface, never a conflict to retry: a retry would write an update
+    computed from a snapshot that is already stale."""
+
+
 @dataclass(frozen=True)
 class LastSeen:
     ts_ms: int

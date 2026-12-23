@@ -148,6 +148,7 @@ def test_draw_frequencies_match_the_configured_rates():
     assert abs(counts[None] / n - 0.44) < 0.01
 
 
+@pytest.mark.slow  # runs in CI (RUN_SLOW_TESTS=1); see BUILD_LOG Entry 18
 def test_category_shares_over_200k_accounts_match_targets():
     """The real path: one fresh stream per account from injection_seeds, first draw only.
     Every share, clean included, within 0.3 percentage points of its target."""

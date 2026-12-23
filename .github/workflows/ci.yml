@@ -1,6 +1,7 @@
 # CI for the fraud detection service (ADR-014 D2 and D3).
 # Runs ruff and the full suite with a real Redis, so the redis-marked tests
-# run instead of skipping. The merge rule needs this run green with 0 skipped.
+# and the slow tests run instead of skipping. The merge rule needs this run green
+# with 0 skipped.
 # Hardening (D3): read-only token, actions pinned to full commit SHAs,
 # push and pull_request triggers only, no repository secrets.
 name: ci
@@ -33,6 +34,7 @@ jobs:
           --health-retries 15
     env:
       REDIS_URL: redis://127.0.0.1:6379/0
+      RUN_SLOW_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
