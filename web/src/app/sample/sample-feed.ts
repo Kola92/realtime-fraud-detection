@@ -6,16 +6,23 @@ import { Alerts, FeedEvent, ModelInfo, Stats } from '../services/models';
 import { Result } from '../services/results';
 import { SAMPLE_EVENTS, SAMPLE_MODEL } from './sample-data';
 
-/** The recording starts at 00:18 simulated time; playback starts at the first event after
- * 07:00, in daytime traffic, like the published demo will (8b-3 review, item 4). */
-export const SAMPLE_START = Math.max(
-  0,
-  SAMPLE_EVENTS.findIndex((e) => e.event.occurred_at.slice(11, 13) >= '07'),
-);
 /** As fast as the live demo's maximum rate (ADR-015). */
 export const SAMPLE_INTERVAL_MS = 667;
 /** Like the live server's first message (ADR-016 D7). */
 export const SAMPLE_SNAPSHOT = 20;
+/** Events between the start of playback and the first flagged one: about 5 s at the demo's rate. */
+export const SAMPLE_LEAD = 8;
+/**
+ * The recording starts where the live demo does, at 08:00 UTC on day 14 (step 8c-2), and its
+ * first flag comes 140 events in, over 90 s of playback. A visitor who opened the sample to see
+ * how it works shouldn't wait that long, so playback starts SAMPLE_LEAD events before the first
+ * flagged event, with the 20 before that as the opening snapshot. The stats still cover the
+ * whole recording, and the next pass plays it from the beginning.
+ */
+export const SAMPLE_START = Math.max(
+  SAMPLE_SNAPSHOT,
+  SAMPLE_EVENTS.findIndex((e) => e.event.flagged) - SAMPLE_LEAD,
+);
 
 /**
  * Plays the recorded events in the browser, in place of the live socket, for the sample-data

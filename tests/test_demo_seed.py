@@ -1,5 +1,7 @@
 """Seeding the demo's account state (Chat 2, addendum 2A, 3A, 3D)."""
 
+from datetime import timedelta
+
 import pytest
 
 import fraudsvc.demo.seed as seed_module
@@ -15,7 +17,7 @@ from fraudsvc.demo.seed import (
     replay,
     seed,
 )
-from fraudsvc.demo.timeline import build_timeline
+from fraudsvc.demo.timeline import START_HOUR, build_timeline
 from fraudsvc.producer.population import GeneratorConfig
 from fraudsvc.scorer.lease import Lease, LeaseLostError
 
@@ -53,6 +55,18 @@ def test_the_timeline_splits_at_day_14_and_is_the_same_every_time(timeline):
     assert timeline.warmup and timeline.live
     cutoff = timeline.live[0][0].occurred_at
     assert all(e.occurred_at < cutoff for e in timeline.warmup)
+
+
+def test_the_demo_opens_at_08_00_utc_on_day_14(timeline):
+    # Kola's start time (step 8c-2): day 14 up to 07:59 is warm-up, never published.
+    opening = SMALL.start + timedelta(days=14, hours=8)
+    assert START_HOUR == 8
+    assert timeline.live[0][0].occurred_at >= opening
+    assert all(e.occurred_at < opening for e in timeline.warmup)
+    assert any(e.occurred_at >= SMALL.start + timedelta(days=14) for e in timeline.warmup)
+    midnight = build_timeline(SMALL, start_day=14, start_hour=0)
+    assert len(midnight.warmup) < len(timeline.warmup)
+    assert len(midnight.live) - len(timeline.live) == len(timeline.warmup) - len(midnight.warmup)
 
 
 def test_memory_redis_orders_and_trims_like_redis():

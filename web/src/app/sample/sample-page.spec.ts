@@ -30,9 +30,9 @@ describe('SamplePage', () => {
     const fixture = TestBed.createComponent(SamplePage);
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
-    // The page rendered, with its recorded stats and the browser-only alerts loaded.
+    // The page rendered, with the recording's opening snapshot in the feed.
     expect(el.querySelector('.sample-banner')).not.toBeNull();
-    expect(el.querySelectorAll('.alerts li').length).toBeGreaterThan(0);
+    expect(el.querySelectorAll('.feed tbody tr').length).toBe(20);
     TestBed.inject(HttpTestingController).verify();
     expect(openSocket).not.toHaveBeenCalled();
   });

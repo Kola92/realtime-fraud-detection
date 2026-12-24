@@ -218,7 +218,7 @@ try {
     'sample: labelled, with recorded stats and the normal cache',
     res.status === 200 &&
       html.includes('Sample data.') &&
-      html.includes('>420<') &&
+      html.includes('>1000<') &&
       res.headers.get('cache-control') === NORMAL,
     res.headers.get('cache-control'),
   );

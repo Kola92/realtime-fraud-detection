@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { FEED_CLOCK, FEED_SIZE } from '../services/live-feed';
 import { SAMPLE_EVENTS, SAMPLE_MODEL } from './sample-data';
 import metrics from '../../../../src/fraudsvc/api/offline_metrics.json';
-import { SAMPLE_SNAPSHOT, SAMPLE_START, SampleApi, SampleFeed } from './sample-feed';
+import { SAMPLE_LEAD, SAMPLE_SNAPSHOT, SAMPLE_START, SampleApi, SampleFeed } from './sample-feed';
 
 function setup(platform = 'browser') {
   let step: (() => void) | null = null;
@@ -29,13 +29,28 @@ function setup(platform = 'browser') {
 }
 
 describe('SampleFeed', () => {
-  it('starts in daytime traffic, with a 20-event snapshot, newest first', () => {
+  it('starts where the live demo starts, with a 20-event snapshot, newest first', () => {
     const t = setup();
     t.feed.connect();
     const events = t.feed.events();
     expect(events.length).toBe(SAMPLE_SNAPSHOT);
     expect(events[0]).toBe(SAMPLE_EVENTS[SAMPLE_START - 1]);
-    expect(SAMPLE_EVENTS[SAMPLE_START].event.occurred_at.slice(11, 13) >= '07').toBe(true);
+    // Recorded from the demo's 08:00 UTC start on day 14 (step 8c-2).
+    expect(SAMPLE_EVENTS[0].event.occurred_at >= '2026-01-19T08:00:00Z').toBe(true);
+    expect(SAMPLE_EVENTS[0].event.occurred_at < '2026-01-19T09:00:00Z').toBe(true);
+    expect(t.feed.status()).toBe('live');
+  });
+
+  it('shows the first flagged event within a few seconds of playback', () => {
+    const t = setup();
+    t.feed.connect();
+    expect(t.feed.events().some((e) => e.event.flagged)).toBe(false);
+    let steps = 0;
+    while (!t.feed.events()[0].event.flagged) {
+      t.step();
+      steps += 1;
+    }
+    expect(steps).toBeLessThanOrEqual(SAMPLE_LEAD + 1);
     expect(t.feed.status()).toBe('live');
   });
 
