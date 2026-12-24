@@ -4,13 +4,15 @@ import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { firstValueFrom } from 'rxjs';
 import { ALERTS_LIMIT, ApiClient, SERVER_TIMEOUT_MS } from './api-client';
+import { ApiConfig } from './api-config';
 import { Result } from './results';
 import { transferredOnly } from './transfer';
 
-function setup(platform = 'browser') {
+function setup(platform = 'browser', httpUrl: string | null = 'http://localhost:8000') {
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: platform },
+      { provide: ApiConfig, useValue: { httpUrl, wsUrl: null } },
       provideHttpClient(),
       provideHttpClientTesting(),
     ],
@@ -20,6 +22,17 @@ function setup(platform = 'browser') {
 
 describe('ApiClient', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+  it('makes no request when there is no API, on the server or in the browser (8c-1)', async () => {
+    for (const platform of ['server', 'browser']) {
+      TestBed.resetTestingModule();
+      const { api } = setup(platform, null);
+      expect(await firstValueFrom(api.stats())).toEqual({ kind: 'failed', status: 0 });
+      expect(await firstValueFrom(api.model())).toEqual({ kind: 'failed', status: 0 });
+      expect(await firstValueFrom(api.alerts())).toEqual({ kind: 'failed', status: 0 });
+      TestBed.inject(HttpTestingController).verify();
+    }
+  });
 
   it('answers ok with the value', async () => {
     const { api, http } = setup();

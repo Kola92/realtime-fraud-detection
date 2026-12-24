@@ -15,6 +15,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ApiClient } from '../services/api-client';
+import { ApiConfig } from '../services/api-config';
 import { FeedAnnouncer } from '../services/announcer';
 import { FeedStatus, LiveFeed } from '../services/live-feed';
 import { Alerts, FeedEvent, SlimEvent } from '../services/models';
@@ -52,6 +53,7 @@ const STATUS_LIGHT: Record<FeedStatus, { label: string; tone: string }> = {
   full: { label: 'Full right now', tone: 'off' },
   'gave-up': { label: 'Offline', tone: 'off' },
   paused: { label: 'Paused', tone: 'off' },
+  'no-api': { label: 'Offline', tone: 'off' },
 };
 
 @Component({
@@ -64,6 +66,9 @@ const STATUS_LIGHT: Record<FeedStatus, { label: string; tone: string }> = {
 })
 export class Dashboard {
   private readonly api = inject(ApiClient);
+  /** Production with no API address (8c-1): known during the server render too, so the
+   * first HTML already says so. */
+  private readonly noApi = inject(ApiConfig).httpUrl === null;
   readonly feed = inject(LiveFeed);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
   readonly sample = inject(SAMPLE_MODE);
@@ -100,7 +105,9 @@ export class Dashboard {
   readonly arrived = signal({ events: 0, flagged: 0 });
 
   readonly light = computed(() =>
-    this.sample ? { label: 'Sample data', tone: 'sample' } : STATUS_LIGHT[this.feed.status()],
+    this.sample
+      ? { label: 'Sample data', tone: 'sample' }
+      : STATUS_LIGHT[this.noApi ? 'no-api' : this.feed.status()],
   );
 
   readonly rows = computed(() => {
@@ -153,6 +160,9 @@ export class Dashboard {
     if (this.sample) {
       return null;
     }
+    if (this.noApi) {
+      return { text: NO_API, retry: false, kind: 'no-api' };
+    }
     const local = this.now() ? ` (${localTimeOfNextUtcMidnight(this.now()!)} your time)` : '';
     switch (this.feed.status()) {
       case 'limit':
@@ -173,6 +183,8 @@ export class Dashboard {
         };
       case 'waking':
         return { text: WAKING, retry: false, kind: 'waking' };
+      case 'no-api':
+        return { text: NO_API, retry: false, kind: 'no-api' };
     }
     const results = [this.stats(), this.restAlerts()];
     if (results.some((r) => r?.kind === 'paused')) {
@@ -283,11 +295,21 @@ export class Dashboard {
   }
 }
 
+/** Production with no API address (8c-1): nothing to wait for, so no retry. */
+const NO_API = "This page can't connect to the demo server right now.";
+
 const WAKING =
   'Waking the demo server. It sleeps when nobody is watching and takes up to a minute.';
 
 /** Notices that offer the sample-data view, because live data isn't coming soon. */
-export const OFFERS_SAMPLE = new Set(['waking', 'limit', 'full', 'gave-up', 'rest-paused']);
+export const OFFERS_SAMPLE = new Set([
+  'waking',
+  'limit',
+  'full',
+  'gave-up',
+  'rest-paused',
+  'no-api',
+]);
 
 function setHeader(init: ResponseInit, name: string, value: string): void {
   if (init.headers instanceof Headers) {

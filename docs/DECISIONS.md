@@ -1816,6 +1816,22 @@ from spending the day's caps, and which headers protect a page that shows text f
 - **D17. Component-style budget 10 kB warning, 16 kB error** (Angular's default is 4 and 8). The
   dashboard's own CSS is 7.4 kB because the page uses no UI library: every panel, chip, table and
   the detail panel are styled by hand, which keeps the bundle small overall.
+- **D20. Production never falls back to localhost** (step 8c-1, from Kola's console check on 24
+  Dec: production with no `FRAUDSVC_API_URL` made 3 fetches and up to about 9 socket attempts to
+  `localhost:8000` from every visitor's browser, and said "Waking the demo server" forever).
+  `resolveApiUrl` gives "no API" when `VERCEL_ENV` is `production` and the variable is unset or
+  blank; previews and development keep the localhost default. With no API: the server render
+  makes no fetch, TransferState hands the browser an empty address, `ApiClient` answers without a
+  request, `LiveFeed` sets `no-api` and never opens a socket or retries, the CSP's `connect-src`
+  is `'self'` only, and the page says "This page can't connect to the demo server right now."
+  with the sample-data link, the status light "Offline" and no Try again button.
+- **D21. Allowed hosts are this deployment's names** (step 8c-1). Angular's `allowedHosts` takes
+  only a leading `*.`, so the build listed all of `*.vercel.app`. The build list is now `localhost`
+  only, and the server adds `VERCEL_URL`, `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`
+  at run time (plus `NG_ALLOWED_HOSTS`, if set). Any other host, as `Host` or the trusted
+  `x-forwarded-host`, gets 400. The team-scoped alias
+  `fraudsvc-dashboard-adekola-olawales-projects.vercel.app` is not among them and answers 400; it
+  can be added through `NG_ALLOWED_HOSTS` if it's ever needed.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else

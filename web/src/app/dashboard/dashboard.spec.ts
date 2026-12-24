@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { ApiClient } from '../services/api-client';
+import { ApiConfig } from '../services/api-config';
 import { FEED_CLOCK, FeedStatus, LiveFeed } from '../services/live-feed';
 import { Alerts, FeedEvent, ModelInfo, SlimEvent, Stats } from '../services/models';
 import { Result } from '../services/results';
@@ -83,6 +84,7 @@ function setup(
     platform?: string;
     responseInit?: ResponseInit;
     sample?: boolean;
+    noApi?: boolean;
   } = {},
 ) {
   const feed = {
@@ -117,6 +119,7 @@ function setup(
       ...(opts.sample ? [{ provide: SAMPLE_MODE, useValue: true }] : []),
       { provide: LiveFeed, useValue: feed },
       { provide: ApiClient, useValue: api },
+      ...(opts.noApi ? [{ provide: ApiConfig, useValue: { httpUrl: null, wsUrl: null } }] : []),
       ...(opts.responseInit ? [{ provide: RESPONSE_INIT, useValue: opts.responseInit }] : []),
     ],
   });
@@ -220,6 +223,7 @@ describe('Dashboard', () => {
     ['gave-up', "The demo server didn't answer.", true],
     ['paused', 'Paused while this tab is in the background.', false],
     ['waking', 'Waking the demo server.', false],
+    ['no-api', "This page can't connect to the demo server right now.", false],
   ])('shows the %s line', async (status, line, button) => {
     const t = setup({ status });
     const el = await render(t);
@@ -374,6 +378,27 @@ describe('Dashboard', () => {
   it('offers the sample data while the demo server wakes', async () => {
     const el = await render(setup({ status: 'waking' }));
     expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/sample');
+  });
+
+  it.each(['server', 'browser'])(
+    'on the %s, says it cannot connect, offers the sample and says Offline when there is no API (8c-1)',
+    async (platform) => {
+      const el = await render(
+        setup({ noApi: true, platform, status: 'idle', stats: { kind: 'failed', status: 0 } }),
+      );
+      expect(text(el.querySelector('.notice'))).toContain(
+        "This page can't connect to the demo server right now.",
+      );
+      expect(el.querySelector('.notice button')).toBeNull();
+      expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/sample');
+      expect(text(el.querySelector('.status'))).toBe('Offline');
+    },
+  );
+
+  it('keeps the sample label on /sample even with no API', async () => {
+    const el = await render(setup({ noApi: true, sample: true }));
+    expect(el.querySelector('.notice')).toBeNull();
+    expect(text(el.querySelector('.status'))).toBe('Sample data');
   });
 
   it('labels the sample-data view and shows no notice there', async () => {

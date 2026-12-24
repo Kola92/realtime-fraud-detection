@@ -7,6 +7,7 @@ import {
 import express from 'express';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { resolveApiUrl } from './app/services/api-url';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -18,11 +19,31 @@ app.disable('x-powered-by');
 // other forwarded header stays untrusted (8b-1 spike review, carried to 8b-4).
 const angularApp = new AngularNodeAppEngine({
   trustProxyHeaders: ['x-forwarded-proto', 'x-forwarded-host'],
+  allowedHosts: allowedHosts(process.env),
 });
 
-/** The API's http and ws origins, from the same variable the app reads (api-config.ts). */
-export function apiOrigins(apiUrl: string | undefined): string[] {
-  const url = new URL(apiUrl || 'http://localhost:8000');
+/**
+ * The hosts this deployment answers on, from Vercel's own variables, added at run time to the
+ * build's list (angular.json: localhost only). Angular's list only takes a leading `*.`, which
+ * for previews would mean all of `*.vercel.app`; this names this deployment's URL, its branch URL
+ * and the production domain instead (8c plan, 8c-1). Any other Host gets a 400. NG_ALLOWED_HOSTS
+ * still adds hosts, as it would without this option.
+ */
+export function allowedHosts(env: Record<string, string | undefined>): string[] {
+  const names = ['VERCEL_URL', 'VERCEL_BRANCH_URL', 'VERCEL_PROJECT_PRODUCTION_URL'];
+  const extra = (env['NG_ALLOWED_HOSTS'] ?? '').split(',');
+  return [...names.map((name) => env[name] ?? ''), ...extra]
+    .map((host) => host.trim())
+    .filter((host) => host !== '');
+}
+
+/** The API's http and ws origins, resolved the same way the app does (api-url.ts). None when
+ * there is no API, so production's CSP never names localhost (8c-1). */
+export function apiOrigins(apiUrl: string | null): string[] {
+  if (apiUrl === null) {
+    return [];
+  }
+  const url = new URL(apiUrl);
   const ws = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return [url.origin, `${ws}//${url.host}`];
 }
@@ -33,7 +54,7 @@ export function apiOrigins(apiUrl: string | undefined): string[] {
  * holds on a CDN-cached page as well as a fresh one (a nonce would be cached with the page).
  * Angular's component styles are inline, so styles allow 'unsafe-inline'.
  */
-export function securityHeaders(html: string, apiUrl: string | undefined): Record<string, string> {
+export function securityHeaders(html: string, apiUrl: string | null): Record<string, string> {
   const hashes = new Set<string>();
   for (const match of html.matchAll(/<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script>/g)) {
     const { attrs = '', body = '' } = match.groups ?? {};
@@ -47,7 +68,7 @@ export function securityHeaders(html: string, apiUrl: string | undefined): Recor
     `script-src 'self' ${[...hashes].join(' ')}`.trim(),
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
-    `connect-src 'self' ${apiOrigins(apiUrl).join(' ')}`,
+    ['connect-src', "'self'", ...apiOrigins(apiUrl)].join(' '),
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -87,7 +108,7 @@ app.use((req, res, next) => {
       const html = await response.text();
       const headers = new Headers(response.headers);
       for (const [name, value] of Object.entries(
-        securityHeaders(html, process.env['FRAUDSVC_API_URL']),
+        securityHeaders(html, resolveApiUrl(process.env)),
       )) {
         headers.set(name, value);
       }

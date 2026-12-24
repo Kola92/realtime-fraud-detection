@@ -13,6 +13,7 @@ import {
   SOCKET_FACTORY,
   SocketLike,
 } from './live-feed';
+import { ApiConfig } from './api-config';
 import { FeedEvent, SlimEvent } from './models';
 
 class FakeSocket implements SocketLike {
@@ -113,13 +114,14 @@ function feedEvent(n: number): FeedEvent {
   return { id: `${n}-0`, event: event(n) };
 }
 
-function setup(platform = 'browser') {
+function setup(platform = 'browser', wsUrl: string | null = 'ws://localhost:8000/ws/events') {
   const sockets: FakeSocket[] = [];
   const clock = new FakeClock();
   const visibility = new FakeVisibility();
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: platform },
+      { provide: ApiConfig, useValue: { httpUrl: null, wsUrl } },
       {
         provide: SOCKET_FACTORY,
         useValue: (url: string) => sockets[sockets.push(new FakeSocket(url)) - 1],
@@ -138,6 +140,20 @@ describe('LiveFeed', () => {
     feed.connect();
     expect(sockets.length).toBe(0);
     expect(feed.status()).toBe('idle');
+  });
+
+  it('opens no socket and never retries when there is no API (8c-1)', () => {
+    const { feed, sockets, clock, visibility } = setup('browser', null);
+    feed.connect();
+    expect(sockets.length).toBe(0);
+    expect(feed.status()).toBe('no-api');
+    clock.advance(GIVE_UP_AFTER_MS * 2);
+    visibility.set(true);
+    visibility.set(false);
+    feed.retry();
+    feed.connect();
+    expect(sockets.length).toBe(0);
+    expect(feed.status()).toBe('no-api');
   });
 
   it('shows the snapshot newest first, then puts live events on top', () => {

@@ -1405,3 +1405,18 @@ reviewed them. The design passed; these were fixed in `step8b-polish`:
   the API's; the sample banner can't be dismissed; `/sample` is proven to make no requests.
 
 Tests: 91 Vitest, 23 smoke checks.
+
+## Entry 40: production never tries localhost (step 8c-1)
+
+Kola's Incognito console on production showed every visitor's browser trying `localhost:8000`:
+no API address is set on Vercel yet, and the app fell back to the development default. Now, in
+production with no `FRAUDSVC_API_URL`, nothing is fetched and no socket opens; the page says it
+can't connect and offers the sample data (ADR-017 D20). The same commit narrows the allowed hosts
+from all of `*.vercel.app` to this deployment's own names, read from Vercel's variables at run
+time (D21).
+
+Tests: 102 Vitest (11 new), 30 smoke checks (7 new: production with no API, and allowed hosts).
+Mutants caught: the old fallback in production; a feed that ignores the missing address; a client
+that still sends the request; a dashboard that misses the no-API line on the server render; a CSP
+that still names localhost; `*.vercel.app` back in the build list.
+
