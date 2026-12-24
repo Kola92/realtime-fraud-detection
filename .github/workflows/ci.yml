@@ -53,6 +53,10 @@ jobs:
           python -c "import redis; r = redis.Redis.from_url('redis://127.0.0.1:6379/0'); print('redis server', r.info()['redis_version'])"
       - name: Ruff
         run: ruff check src tests scripts
+      # Formatting is checked, not applied: a file ruff would reformat fails the run
+      # (mistakes rows 22 and 24). Fix it by running ruff format on that file by name.
+      - name: Ruff format
+        run: ruff format --check src tests scripts
       # Speed budget (working contract, 24 Dec 2026): fail at 120 s, refactor trigger at 90 s.
       # Times the pytest command only; pytest's own exit code comes first. Both messages print
       # the configured limits and name the slowest tests from --durations.
