@@ -1153,3 +1153,15 @@ The month now counts the per-second part for every hour awake and the per-event 
 where commit 5 multiplied a per-second figure that included events over the whole month. Worst
 month: **2.24 GB out of Render** (was 2.38), **2.15 GB through Redis Cloud** (was 2.66). Recorded as a
 correction under ADR-014 Amendment 6, in decimal GB, as Chat 2 asked.
+
+## Entry 32: The whole repo formatted once, and CI checks it
+
+Kola agreed to the one-off format commit Chat 2 recommended. `ruff format --check src tests
+scripts` with the locked ruff 0.16.10 found one file left unformatted, `scripts/describe_features.py`,
+where five long `print` lines were wrapped. Its syntax tree before and after is identical
+(`ast.dump` compared), so no code changed. Ruff 0.17.7 agrees that all 83 files are formatted.
+
+CI now runs `ruff format --check src tests scripts` after `ruff check`, so an unformatted file
+fails the run instead of being found later (mistakes rows 22 and 24). This ends the rule that
+`ruff format` runs only on named files Duet created: running it on one named file is still the way
+to fix a failure, and the check stops anything slipping through.

@@ -34,18 +34,28 @@ def main() -> None:
     print("\nfeature summary (mean, p50, p99, max):")
     for name in FEATURE_NAMES:
         v = col[name]
-        print(f"  {name:24s} {v.mean():9.3f} {np.median(v):9.3f} {np.quantile(v, 0.99):9.3f} {v.max():9.3f}")
+        print(
+            f"  {name:24s} {v.mean():9.3f} {np.median(v):9.3f} {np.quantile(v, 0.99):9.3f} {v.max():9.3f}"
+        )
 
     warm = col["history_n"] >= 10
     print(f"\nrows with history_n >= 10: {100 * warm.mean():.1f}%")
     print("draft rule conditions on NORMAL traffic (percent of all events):")
     print(f"  R001 count_1h >= 6                      {100 * (col['count_1h'] >= 6).mean():6.3f}")
-    print(f"  R002 geo velocity > 900 km/h            {100 * (np.expm1(col['log_geo_velocity_kmh']) > 900).mean():6.3f}")
+    print(
+        f"  R002 geo velocity > 900 km/h            {100 * (np.expm1(col['log_geo_velocity_kmh']) > 900).mean():6.3f}"
+    )
     small = np.expm1(col["log_amount"]) <= 500_000
     online = ch == "card_online"
-    print(f"  R003 count_1h >= 4, small, card_online  {100 * ((col['count_1h'] >= 4) & small & online).mean():6.3f}")
-    print(f"  R005 transfer, zscore >= 4, hist >= 10  {100 * ((ch == 'transfer') & (col['amount_zscore'] >= 4) & warm).mean():6.3f}")
-    print(f"  R006 new device and zscore >= 2         {100 * ((col['is_new_device'] == 1) & (col['amount_zscore'] >= 2)).mean():6.3f}")
+    print(
+        f"  R003 count_1h >= 4, small, card_online  {100 * ((col['count_1h'] >= 4) & small & online).mean():6.3f}"
+    )
+    print(
+        f"  R005 transfer, zscore >= 4, hist >= 10  {100 * ((ch == 'transfer') & (col['amount_zscore'] >= 4) & warm).mean():6.3f}"
+    )
+    print(
+        f"  R006 new device and zscore >= 2         {100 * ((col['is_new_device'] == 1) & (col['amount_zscore'] >= 2)).mean():6.3f}"
+    )
 
     print("\nz-score tail on warm normal traffic (percent):")
     for t in (2, 2.5, 3, 4):
