@@ -1,7 +1,8 @@
 # CI for the fraud detection service (ADR-014 D2 and D3).
-# Runs ruff and the full suite with a real Redis, so the redis-marked tests
-# and the slow tests run instead of skipping. The merge rule needs this run green
-# with 0 skipped.
+# Runs ruff and the full suite, split into two parallel jobs (with and without a real
+# Redis), so the redis-marked tests and the slow tests run instead of skipping. The merge
+# rule needs this run green with 0 skipped, and suite-complete checks nothing fell between
+# the jobs. The web job tests and builds the Angular dashboard.
 # Hardening (D3): read-only token, actions pinned to full commit SHAs,
 # push and pull_request triggers only, no repository secrets.
 name: ci
@@ -19,22 +20,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  # The Python suite runs as two parallel jobs, split by the `redis` marker, so a slow runner
+  # doesn't push one long job past the budget (step 8b-2 review, section 2). The markers are
+  # complements, so every test lands in exactly one job; suite-complete checks the counts.
+  test-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    services:
-      redis:
-        image: redis:7.0.15
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 15
     env:
-      REDIS_URL: redis://127.0.0.1:6379/0
       RUN_SLOW_TESTS: "1"
+    outputs:
+      total: ${{ steps.collect.outputs.total }}
+      passed: ${{ steps.tests.outputs.passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,38 +46,83 @@ jobs:
         run: |
           python --version
           ruff --version
-          python -c "import redis; r = redis.Redis.from_url('redis://127.0.0.1:6379/0'); print('redis server', r.info()['redis_version'])"
       - name: Ruff
         run: ruff check src tests scripts
       # Formatting is checked, not applied: a file ruff would reformat fails the run
       # (mistakes rows 22 and 24). Fix it by running ruff format on that file by name.
       - name: Ruff format
         run: ruff format --check src tests scripts
-      # Speed budget (working contract, 24 Dec 2026): fail at 120 s, refactor trigger at 90 s.
-      # Times the pytest command only; pytest's own exit code comes first. Both messages print
-      # the configured limits and name the slowest tests from --durations.
-      - name: Tests
+      - name: Count the whole suite
+        id: collect
+        run: |
+          total=$(pytest --collect-only -q | tail -1 | grep -oE '^[0-9]+')
+          echo "whole suite: ${total} tests"
+          echo "total=${total}" >> "$GITHUB_OUTPUT"
+      # Speed budget (working contract): per job, fail at 120 s, refactor trigger at 90 s.
+      - name: Tests without Redis
+        id: tests
         env:
           FAIL_MS: "120000"
           WARN_MS: "90000"
+        run: scripts/ci_timed_pytest.sh -m "not redis"
+
+  test-redis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7.0.15
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
+      RUN_SLOW_TESTS: "1"
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install locked dependencies
         run: |
-          start_ns=$(date +%s%N)
-          set +e
-          pytest -q -rs --durations=5 | tee pytest-output.txt
-          status=${PIPESTATUS[0]}
-          set -e
-          elapsed_ms=$(( ($(date +%s%N) - start_ns) / 1000000 ))
-          elapsed="$((elapsed_ms / 1000)).$(printf '%03d' $((elapsed_ms % 1000)))"
-          fail_s=$((FAIL_MS / 1000)); warn_s=$((WARN_MS / 1000))
-          slowest=$(grep -E '^[0-9.]+s (call|setup|teardown) ' pytest-output.txt | head -3 \
-            | awk '{print $3 " (" $1 ")"}' | paste -sd ';' - | sed 's/;/; /g' || true)
-          echo "pytest took ${elapsed} s (fail at ${fail_s} s, refactor trigger at ${warn_s} s)"
-          if [ "$status" -ne 0 ]; then exit "$status"; fi
-          if [ "$elapsed_ms" -gt "$FAIL_MS" ]; then
-            echo "::error::pytest took ${elapsed} s, over the ${fail_s} s budget. Slowest: ${slowest}"
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -e .
+      - name: Versions
+        run: |
+          python --version
+          python -c "import redis; r = redis.Redis.from_url('redis://127.0.0.1:6379/0'); print('redis server', r.info()['redis_version'])"
+      - name: Tests with Redis
+        id: tests
+        env:
+          FAIL_MS: "120000"
+          WARN_MS: "90000"
+        run: scripts/ci_timed_pytest.sh -m redis
+
+  # The two jobs together must have run every collected test: deselected is not skipped, so
+  # this is the check that nothing fell between them.
+  suite-complete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [test-core, test-redis]
+    steps:
+      - name: Core plus Redis equals the whole suite
+        env:
+          TOTAL: ${{ needs.test-core.outputs.total }}
+          CORE: ${{ needs.test-core.outputs.passed }}
+          REDIS: ${{ needs.test-redis.outputs.passed }}
+        run: |
+          echo "core ${CORE} + redis ${REDIS} = $((CORE + REDIS)); whole suite ${TOTAL}"
+          if [ -z "$TOTAL" ] || [ $((CORE + REDIS)) -ne "$TOTAL" ]; then
+            echo "::error::the two test jobs ran $((CORE + REDIS)) tests, not all ${TOTAL}"
             exit 1
-          elif [ "$elapsed_ms" -gt "$WARN_MS" ]; then
-            echo "::warning::pytest took ${elapsed} s, over the ${warn_s} s refactor trigger. Slowest: ${slowest}"
           fi
 
   # The Angular dashboard (step 8b). Kola's laptop can't install npm packages, so this job is
@@ -101,6 +142,9 @@ jobs:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Time budget for this job (8b-2 review): warn at 90 s, fail at 180 s, checked last.
+      - name: Start the clock
+        run: echo "WEB_START_NS=$(date +%s%N)" >> "$GITHUB_ENV"
       # Angular 22.3 needs Node 22.22.3 or later on 22.x (step 8b review, change 5).
       - name: Versions
         run: |
@@ -112,11 +156,7 @@ jobs:
       # Event fields come from the API; Angular's escaping is the only guarantee, so nothing
       # may bypass it (step 8b review, change 4).
       - name: No raw HTML
-        run: |
-          if grep -rnE '\[innerHTML\]|bypassSecurityTrust' src; then
-            echo "web/src must not use [innerHTML] or bypassSecurityTrust"
-            exit 1
-          fi
+        run: scripts/check-no-raw-html.sh
       # High and critical findings in production dependencies fail the run (change 3). A
       # finding that can't be fixed yet goes in web/AUDIT_EXCEPTIONS.md with a date and reason.
       - name: Audit production dependencies
@@ -127,3 +167,17 @@ jobs:
         run: npx ng test --watch=false
       - name: Build
         run: npm run build
+      - name: Time budget
+        env:
+          FAIL_MS: "180000"
+          WARN_MS: "90000"
+        run: |
+          elapsed_ms=$(( ($(date +%s%N) - WEB_START_NS) / 1000000 ))
+          elapsed="$((elapsed_ms / 1000)).$(printf '%03d' $((elapsed_ms % 1000)))"
+          echo "web job took ${elapsed} s (fail at $((FAIL_MS / 1000)) s, warn at $((WARN_MS / 1000)) s)"
+          if [ "$elapsed_ms" -gt "$FAIL_MS" ]; then
+            echo "::error::the web job took ${elapsed} s, over its $((FAIL_MS / 1000)) s budget"
+            exit 1
+          elif [ "$elapsed_ms" -gt "$WARN_MS" ]; then
+            echo "::warning::the web job took ${elapsed} s, over its $((WARN_MS / 1000)) s warning"
+          fi
