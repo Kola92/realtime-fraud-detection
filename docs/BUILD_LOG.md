@@ -908,3 +908,52 @@ through; an unguarded `scorer/__main__.py`; the producer catching up in a burst 
 
 **Laptop:** two new test files. `test_settings.py` runs there in full; `test_runners.py` runs
 there except its two Redis tests.
+
+## Entry 27: The txn.scored reader and the REST API (step 8a, commit 3)
+
+The API now serves `/health`, `/ready`, `/api/v1/alerts`, `/api/v1/stats`, `/api/v1/model` and
+FastAPI's Swagger UI at `/docs`. REST answers from one reader per process (`api/reader.py`), so
+Redis traffic doesn't grow with the number of people using the dashboard. A test makes 60 REST
+requests and checks that Redis's own command counters show no `XRANGE`, `XREVRANGE`, `GET`,
+`HGETALL`, `SCAN` or `XLEN` from them.
+
+**The reader** reads `txn.scored` with plain `XREAD BLOCK 2000`, never through the scorers'
+group. At start it loads the whole stream (at most 2,000 entries), then reads from the last ID
+it loaded; an empty stream starts from `0-0`. Never from `$`: a test adds an entry between the
+load and the first read and checks it arrives exactly once. Two windows: the newest 500 events,
+and the newest 200 flagged events, since about 1.5% of events are flagged and a 500-event
+window would hold only 7 or 8 alerts (Chat 2). Every entry passes `ScoredEvent` validation
+first; an invalid one is counted in `invalid_scored` and skipped.
+
+**Possible loss** is detected the way Chat 2 found works on 7.0.15: after an error or a stall,
+the reader reads the stream's oldest entry, and if that is newer than the last entry it saw,
+entries were trimmed past it (`scored_gaps` + 1). Stream IDs are timestamps, so comparing with
+an "expected next" ID would count every event as a gap. Tests: normal traffic gives 0; a trim
+past the reader gives 1 and the reader carries on from the oldest remaining entry.
+
+**On a Redis error** the reader backs off (0.5, 1, 2, then 5 s), `/ready` answers 503, and the
+windows keep serving. A test fails the first `XREAD` and checks the reader recovers, checks the
+stream head, and reads the next event.
+
+**`/ready`** sets one key with a 60 s TTL (the keepalive write of ADR-015 D7), checks the
+`scorers` group, and caches the answer for 5 s; a test makes five calls and sees one `SET`.
+
+**`/api/v1/model`** reads the model card without unpickling the model (a new `read_card()`,
+which `load_model()` now also uses) and serves the ADR-013 offline metrics from the committed
+`api/offline_metrics.json` only when the card's threshold matches `0.573152593859` to 12
+significant digits. With no card it answers 503. The API imports neither `fraudsvc.evaluation`
+nor `fraudsvc.producer`, so the truth module stays off the serving path, and the truth-boundary
+tests still pass.
+
+**CORS:** exact origins from `FRAUDSVC_ALLOWED_ORIGINS`, `GET` only, no credentials; a test
+checks the listed origin gets the header and another doesn't.
+
+**Tests run against a real uvicorn server** in a thread, through `urllib`. The 24 tests in
+`tests/test_api.py` take about 2.3 s in the sandbox.
+
+**Mutants, each caught:** reading from `$` after the load (5 tests fail); invalid entries not
+counted; a gap counted whenever the oldest entry differs from the last seen; `/ready` not
+cached; `/api/v1/alerts` reading Redis.
+
+**Laptop:** the 6 unmarked tests at the top of `test_api.py` run there; the 18 that need Redis
+skip.

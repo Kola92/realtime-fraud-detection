@@ -128,6 +128,15 @@ def save_model(
     return card
 
 
+def read_card(directory: Path) -> ModelCard:
+    """The model card alone, without unpickling anything (the API's model endpoint)."""
+    raw = json.loads((directory / CARD_FILE).read_text(encoding="utf-8"))
+    expected = {f.name for f in fields(ModelCard)}
+    if set(raw) != expected:
+        raise ModelIntegrityError(f"model card fields differ: {sorted(set(raw) ^ expected)}")
+    return ModelCard(**raw)
+
+
 def load_model(directory: Path):
     """Check everything that can be checked, then unpickle. Fails closed on any mismatch.
 
@@ -135,11 +144,7 @@ def load_model(directory: Path):
     project wrote on this machine. The card catches a stale or swapped model file; it is not
     protection against someone who can write to the folder (ADR-013 D5).
     """
-    raw = json.loads((directory / CARD_FILE).read_text(encoding="utf-8"))
-    expected = {f.name for f in fields(ModelCard)}
-    if set(raw) != expected:
-        raise ModelIntegrityError(f"model card fields differ: {sorted(set(raw) ^ expected)}")
-    card = ModelCard(**raw)
+    card = read_card(directory)
 
     path = directory / MODEL_FILE
     if _sha256(path) != card.sha256:
