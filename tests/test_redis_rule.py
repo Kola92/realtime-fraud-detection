@@ -98,6 +98,20 @@ def test_remote_url_stops_the_session_before_any_test_runs(inner, monkeypatch):
     assert "test_plain" not in result.stdout.str()
 
 
+def test_the_services_remote_switch_does_not_open_the_suite_to_a_remote_redis(inner, monkeypatch):
+    """render.yaml sets FRAUDSVC_ALLOW_REMOTE_REDIS=1 for the hosted service, because Redis
+    Cloud is remote by design. That switch is the service's only: the suite has its own,
+    FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS, and the service's alone must not let a test reach a
+    remote database (step 8c-2 review, section 2)."""
+    monkeypatch.setenv("REDIS_URL", REMOTE_URL)
+    monkeypatch.setenv("FRAUDSVC_ALLOW_REMOTE_REDIS", "1")
+    inner.makepyfile(PLAIN)
+    result = inner.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*REDIS_URL points at host 'db.example.com', not this machine*"])
+    assert "test_plain" not in result.stdout.str()
+
+
 def test_remote_url_runs_only_with_the_explicit_opt_in(inner, monkeypatch):
     monkeypatch.setenv("REDIS_URL", REMOTE_URL)
     monkeypatch.setenv("FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS", "1")
