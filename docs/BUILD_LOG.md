@@ -1350,3 +1350,40 @@ and CSS get a one-year `immutable` cache in `vercel.json`.
 **ADR-017** records the dashboard's decisions: the server fetch, the cache table, the headers, the
 corrected socket table (a 403 backs off like a drop), hidden tabs, the Node pin, the ignored build
 step, and the spike's measurements.
+
+## Entry 38: A livelier dashboard, light and dark themes, and a sample-data view (step 8b-5)
+
+Kola looked at the 8b-3 preview and found it plain, with two bare links at the top. He asked for a
+page with personality that pulls people in, and for light and dark modes. Chat 2's 8b-3 review
+asked for three accessibility and correctness items in the same commit.
+
+**The page:**
+- A sticky top bar: a shield logo, Dashboard and "How it works" as pill tabs, and a sun/moon switch.
+- A hero that says what you're watching, with a status light (Live, pulsing; Waking; Paused; Done
+  for today; Sample data) and the simulated clock.
+- Tiles that move: "+N since you arrived" for events and flags, the flag rate labelled with its
+  window and the offline test rate, and the median scoring time with its p99.
+- The chart shades the band above the threshold, joins the dots with a faint trace, and opens an
+  event when a dot is clicked.
+- The feed: rows slide in, categories and channels in plain words ("Money transfer", "Card in
+  store"), a score bar, a "Flagged" chip, an All/Flagged filter and a Pause button that freezes the
+  table while the socket keeps running.
+- Alerts as cards with their rules named ("R001 Velocity burst") and the model score.
+- A detail panel for any event: amount, verdict in words, a score gauge against the threshold,
+  each rule with its severity and detail, and the transaction's facts.
+- "How it works" replaces the spike's About page: four steps from generator to dashboard.
+
+**Chat 2's items:** a polite live region with a summary at most every 10 s; colour contrast
+measured and gated in CI (`check-contrast.mjs`, 78 pairings, both themes); amounts in their own
+currency.
+
+**The sample-data view** (`/sample`) plays 420 recorded events in the browser. It exists so the
+populated page can be seen before 8c, and so a visitor isn't left staring at "waking".
+
+**Tests:** 75 Vitest tests, up from 46. Mutants caught: dividing every currency by 100, removing
+the "Flagged" chip, counting the server's snapshot as arrivals, and two contrast mutants (a lighter
+secondary text fails 7 pairings; a changed dark token fails the drift check). The SSR smoke test
+gained a sample-view check (21 in all).
+
+**Not seen in a browser by me:** the sandbox has no browser. The preview's `/sample` page is for
+Kola's look, and the visual-review gate in 8c stands.

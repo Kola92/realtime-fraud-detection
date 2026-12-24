@@ -1,8 +1,20 @@
-<header class="top">
-  <div>
-    <h1>Real-time fraud detection</h1>
-    <p class="sub">A live demo on simulated traffic: every event is scored by rules and an
-      Isolation Forest as it arrives.</p>
+@if (sample) {
+  <p class="sample-banner" role="note">
+    <strong>Sample data.</strong> You're watching events recorded from the demo, played back in your
+    browser. <a routerLink="/">Go to the live demo</a>
+  </p>
+}
+
+<section class="hero">
+  <div class="hero-text">
+    <p class="status" [attr.data-tone]="light().tone">
+      <span class="light" aria-hidden="true"></span>{{ light().label }}
+    </p>
+    <h1>Watch every transaction get scored as it happens</h1>
+    <p class="sub">
+      Simulated card payments, transfers and USSD payments stream through rules and an Isolation
+      Forest. Anything unusual is flagged in milliseconds. Click any event to see why.
+    </p>
   </div>
   <div class="clock" aria-label="Simulated time">
     <span class="label">Simulated time</span>
@@ -11,84 +23,200 @@
       <span class="badge">Replay {{ replay() }}</span>
     }
   </div>
-</header>
+</section>
 
 @if (notice(); as n) {
-  <p class="notice" role="status">
-    {{ n.text }}
+  <p class="notice" role="status" [attr.data-kind]="n.kind">
+    <span>{{ n.text }}</span>
     @if (n.retry) {
-      <button type="button" (click)="retry()">Try again</button>
+      <button type="button" class="btn" (click)="retry()">Try again</button>
+    }
+    @if (offersSample.has(n.kind)) {
+      <a class="btn ghost" routerLink="/sample">See it with sample data</a>
     }
   </p>
 }
 
 <section class="tiles" aria-label="Summary">
   <div class="tile">
-    <span class="label">Events in the window</span>
+    <span class="label">Events scored</span>
     <span class="value">{{ statsValue()?.window_events ?? '…' }}</span>
+    <span class="hint">
+      @if (arrived().events > 0) {
+        <span class="up">+{{ arrived().events }}</span> since you arrived
+      } @else {
+        in the latest window
+      }
+    </span>
   </div>
-  <div class="tile">
+  <div class="tile alert">
     <span class="label">Flagged</span>
     <span class="value">{{ statsValue()?.flagged ?? '…' }}</span>
+    <span class="hint">
+      @if (arrived().flagged > 0) {
+        <span class="up">+{{ arrived().flagged }}</span> since you arrived
+      } @else {
+        in the latest window
+      }
+    </span>
   </div>
   <div class="tile">
     <span class="label">Flag rate</span>
     <span class="value">{{ statsValue() ? percent(statsValue()!.flag_rate, 2) : '…' }}</span>
+    <span class="hint">
+      @if (statsValue(); as s) {
+        last {{ s.window_events }} events
+      }
+      @if (offlineRate() !== null) {
+        · {{ percent(offlineRate()!, 2) }} in offline tests
+      }
+    </span>
   </div>
   <div class="tile">
-    <span class="label">Scoring time, last {{ latency().n }} events</span>
+    <span class="label">Scoring time, median</span>
     <span class="value">
       @if (latency().p50 !== null) {
-        p50 {{ latency().p50!.toFixed(1) }} ms · p99 {{ latency().p99!.toFixed(1) }} ms
-      } @else { … }
+        {{ latency().p50!.toFixed(1) }}<small> ms</small>
+      } @else {
+        …
+      }
+    </span>
+    <span class="hint">
+      @if (latency().p99 !== null) {
+        p99 {{ latency().p99!.toFixed(1) }} ms ·
+      }
+      last {{ latency().n }} events
     </span>
   </div>
 </section>
 
 <section class="panel" aria-labelledby="chart-h">
-  <h2 id="chart-h">Anomaly scores</h2>
-  <app-score-chart [events]="feed.events()" [threshold]="threshold()" />
+  <div class="panel-head">
+    <h2 id="chart-h">Anomaly scores</h2>
+    <span class="muted">Higher is more unusual. Dots above the line are flagged by the model.</span>
+  </div>
+  <app-score-chart
+    [events]="feed.events()"
+    [threshold]="threshold()"
+    [selectedId]="selectedFeedId()"
+    (select)="open($event.event)"
+  />
 </section>
 
 <div class="columns">
   <section class="panel" aria-labelledby="feed-h">
-    <h2 id="feed-h">Live feed</h2>
-    @if (feed.events().length === 0) {
-      <p class="empty">No events yet.</p>
+    <div class="panel-head">
+      <h2 id="feed-h">Live feed</h2>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Which events to show">
+          <button
+            type="button"
+            [attr.aria-pressed]="!flaggedOnly()"
+            (click)="flaggedOnly.set(false)"
+          >
+            All
+          </button>
+          <button type="button" [attr.aria-pressed]="flaggedOnly()" (click)="flaggedOnly.set(true)">
+            Flagged
+          </button>
+        </div>
+        <button
+          type="button"
+          class="btn ghost small"
+          (click)="togglePause()"
+          [attr.aria-pressed]="paused()"
+        >
+          {{ paused() ? 'Resume' : 'Pause' }}
+        </button>
+      </div>
+    </div>
+    <p class="visually-hidden" aria-live="polite">{{ announcer.message() }}</p>
+    @if (rows().length === 0) {
+      <p class="empty">
+        {{
+          flaggedOnly() && feed.events().length > 0
+            ? 'No flagged events in view.'
+            : 'No events yet.'
+        }}
+      </p>
     } @else {
-      <table>
-        <thead>
-          <tr><th scope="col">Time</th><th scope="col">Amount</th><th scope="col">Channel</th>
-            <th scope="col">Category</th><th scope="col">Score</th><th scope="col">Flag</th></tr>
-        </thead>
-        <tbody>
-          @for (item of feed.events(); track item.id) {
-            <tr [class.flagged]="isFlagged(item.event)">
-              <td>{{ utcTime(item.event.occurred_at) }}</td>
-              <td class="num">{{ money(item.event.amount_minor, item.event.currency) }}</td>
-              <td>{{ item.event.channel }}</td>
-              <td>{{ item.event.merchant_category }}</td>
-              <td class="num">{{ item.event.anomaly_score.toFixed(3) }}</td>
-              <td>{{ item.event.flagged ? 'Flagged' : '' }}</td>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col" class="num">Amount</th>
+              <th scope="col">Merchant</th>
+              <th scope="col" class="hide-sm">Channel</th>
+              <th scope="col">Score</th>
             </tr>
-          }
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            @for (item of rows(); track item.id) {
+              <tr [class.flagged]="isFlagged(item.event)" (click)="open(item.event)">
+                <td>
+                  <button
+                    type="button"
+                    class="row-btn"
+                    (click)="open(item.event); $event.stopPropagation()"
+                    [attr.aria-label]="'Details of the event at ' + utcTime(item.event.occurred_at)"
+                  >
+                    {{ utcTime(item.event.occurred_at) }}
+                  </button>
+                </td>
+                <td class="num">{{ money(item.event.amount_minor, item.event.currency) }}</td>
+                <td>
+                  {{ category(item.event.merchant_category) }}
+                  <span class="muted"> · {{ item.event.geo.city }}</span>
+                </td>
+                <td class="hide-sm">{{ channel(item.event.channel) }}</td>
+                <td>
+                  <span class="score">
+                    <span class="bar"
+                      ><i [style.width.%]="scoreWidth(item.event.anomaly_score)"></i
+                    ></span>
+                    {{ item.event.anomaly_score.toFixed(3) }}
+                    @if (item.event.flagged) {
+                      <span class="chip">Flagged</span>
+                    }
+                  </span>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
     }
   </section>
 
   <section class="panel" aria-labelledby="alerts-h">
-    <h2 id="alerts-h">Alerts</h2>
+    <div class="panel-head">
+      <h2 id="alerts-h">Alerts</h2>
+      <span class="count">{{ alerts().length }}</span>
+    </div>
     @if (alerts().length === 0) {
-      <p class="empty">No alerts yet.</p>
+      <p class="empty">No alerts yet. Flagged events show up here, newest first.</p>
     } @else {
       <ul class="alerts">
         @for (a of alerts(); track a.txn_id) {
           <li>
-            <span class="when">{{ utcTime(a.occurred_at) }}</span>
-            <span class="amount">{{ money(a.amount_minor, a.currency) }}</span>
-            <span class="where">{{ a.channel }}, {{ a.geo.city }}</span>
-            <span class="why">{{ reasons(a) }}</span>
+            <button type="button" (click)="open(a)">
+              <span class="row1">
+                <span class="amount">{{ money(a.amount_minor, a.currency) }}</span>
+                <span class="when">{{ utcTime(a.occurred_at) }}</span>
+              </span>
+              <span class="where"
+                >{{ category(a.merchant_category) }} · {{ channel(a.channel) }} ·
+                {{ a.geo.city }}</span
+              >
+              <span class="why">
+                @for (r of reasons(a); track r.code) {
+                  <span class="reason" [class.model]="r.model"
+                    ><b>{{ r.code }}</b> {{ r.text }}</span
+                  >
+                }
+              </span>
+            </button>
           </li>
         }
       </ul>
@@ -96,30 +224,63 @@
   </section>
 </div>
 
-<section class="panel" aria-labelledby="model-h">
-  <h2 id="model-h">The model</h2>
+<section class="panel model" aria-labelledby="model-h">
+  <div class="panel-head">
+    <h2 id="model-h">The model</h2>
+  </div>
   @if (modelValue(); as m) {
-    <p>Version {{ m.version }}, {{ m.n_estimators }} trees, threshold {{ m.threshold.toFixed(3) }}.
-      Trained on simulated data from {{ m.train_start }}; tested {{ m.test_start }} to
-      {{ m.test_end }}.</p>
+    <div class="facts">
+      <div>
+        <span class="label">Trees</span><b>{{ m.n_estimators }}</b>
+      </div>
+      <div>
+        <span class="label">Threshold</span><b>{{ m.threshold.toFixed(3) }}</b>
+      </div>
+      <div>
+        <span class="label">Trained from</span><b>{{ m.train_start.slice(0, 10) }}</b>
+      </div>
+      <div>
+        <span class="label">Version</span><b class="mono">{{ m.version }}</b>
+      </div>
+    </div>
+    <p class="muted">
+      Isolation Forest, version {{ m.version }}, {{ m.n_estimators }} trees, threshold
+      {{ m.threshold.toFixed(3) }}. Tested on simulated data from {{ m.test_start.slice(0, 10) }} to
+      {{ m.test_end.slice(0, 10) }}.
+    </p>
     @if (m.offline_metrics; as om) {
-      <table>
-        <caption>Offline results on the test split ({{ om.test_events }} events, {{ percent(om.prevalence, 2) }} fraud)</caption>
-        <thead>
-          <tr><th scope="col">Signal</th><th scope="col">Alert rate</th>
-            <th scope="col">Precision</th><th scope="col">Recall</th></tr>
-        </thead>
-        <tbody>
-          @for (row of om.rows; track row.signal) {
+      <div class="scroll">
+        <table>
+          <caption>
+            Offline results on the test split ({{
+              om.test_events
+            }}
+            events,
+            {{
+              percent(om.prevalence, 2)
+            }}
+            fraud)
+          </caption>
+          <thead>
             <tr>
-              <td>{{ row.signal }}</td>
-              <td class="num">{{ percent(row.alert_rate, 2) }}</td>
-              <td class="num">{{ percent(row.precision) }}</td>
-              <td class="num">{{ percent(row.recall) }}</td>
+              <th scope="col">Signal</th>
+              <th scope="col" class="num">Alert rate</th>
+              <th scope="col" class="num">Precision</th>
+              <th scope="col" class="num">Recall</th>
             </tr>
-          }
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            @for (row of om.rows; track row.signal) {
+              <tr>
+                <td>{{ row.signal }}</td>
+                <td class="num">{{ percent(row.alert_rate, 2) }}</td>
+                <td class="num">{{ percent(row.precision) }}</td>
+                <td class="num">{{ percent(row.recall) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
       <p class="note">{{ om.note }}</p>
     }
   } @else {
@@ -128,6 +289,13 @@
 </section>
 
 <footer>
-  <p>Every account, merchant and transaction here is simulated. No real card or account data is
-    used, and no ground-truth labels are shown.</p>
+  <p>
+    Every account, merchant and transaction here is simulated. No real card or account data is used,
+    and no ground-truth labels are shown.
+  </p>
 </footer>
+
+@if (selected(); as e) {
+  <div class="scrim" (click)="selected.set(null)" aria-hidden="true"></div>
+  <app-event-detail [event]="e" [threshold]="threshold()" (close)="selected.set(null)" />
+}

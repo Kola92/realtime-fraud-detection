@@ -1,0 +1,80 @@
+import { PLATFORM_ID } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { firstValueFrom } from 'rxjs';
+import { FEED_CLOCK, FEED_SIZE } from '../services/live-feed';
+import { SAMPLE_EVENTS } from './sample-data';
+import { SAMPLE_SNAPSHOT, SAMPLE_START, SampleApi, SampleFeed } from './sample-feed';
+
+function setup(platform = 'browser') {
+  let step: (() => void) | null = null;
+  const clock = {
+    now: () => 0,
+    setTimeout: vi.fn(),
+    clearTimeout: vi.fn(),
+    setInterval: vi.fn((fn: () => void) => {
+      step = fn;
+      return 7;
+    }),
+    clearInterval: vi.fn(),
+  };
+  TestBed.configureTestingModule({
+    providers: [
+      SampleFeed,
+      { provide: FEED_CLOCK, useValue: clock },
+      { provide: PLATFORM_ID, useValue: platform },
+    ],
+  });
+  return { feed: TestBed.inject(SampleFeed), clock, step: () => step!() };
+}
+
+describe('SampleFeed', () => {
+  it('starts in daytime traffic, with a 20-event snapshot, newest first', () => {
+    const t = setup();
+    t.feed.connect();
+    const events = t.feed.events();
+    expect(events.length).toBe(SAMPLE_SNAPSHOT);
+    expect(events[0]).toBe(SAMPLE_EVENTS[SAMPLE_START - 1]);
+    expect(SAMPLE_EVENTS[SAMPLE_START].event.occurred_at.slice(11, 13) >= '07').toBe(true);
+    expect(t.feed.status()).toBe('live');
+  });
+
+  it('adds one recorded event per step, keeping at most 50', () => {
+    const t = setup();
+    t.feed.connect();
+    for (let i = 0; i < 40; i += 1) t.step();
+    expect(t.feed.events().length).toBe(FEED_SIZE);
+    expect(t.feed.events()[0]).toBe(SAMPLE_EVENTS[SAMPLE_START + 39]);
+  });
+
+  it('starts a new pass at the end of the recording', () => {
+    const t = setup();
+    t.feed.connect();
+    for (let i = SAMPLE_START; i < SAMPLE_EVENTS.length; i += 1) t.step();
+    expect(t.feed.pass()).toBe(1);
+    t.step();
+    expect(t.feed.pass()).toBe(2);
+    expect(t.feed.events()).toEqual([SAMPLE_EVENTS[0]]);
+  });
+
+  it('does nothing on the server, and stops its timer', () => {
+    const server = setup('server');
+    server.feed.connect();
+    expect(server.feed.events()).toEqual([]);
+    TestBed.resetTestingModule();
+    const t = setup();
+    t.feed.connect();
+    t.feed.disconnect();
+    expect(t.clock.clearInterval).toHaveBeenCalledWith(7);
+  });
+});
+
+describe('SampleApi', () => {
+  it('works out the stats and alerts from the recording', async () => {
+    const api = new SampleApi();
+    const stats = await firstValueFrom(api.stats());
+    const flagged = SAMPLE_EVENTS.filter((e) => e.event.flagged).length;
+    expect(stats.kind === 'ok' && stats.value.flagged).toBe(flagged);
+    const alerts = await firstValueFrom(api.alerts());
+    expect(alerts.kind === 'ok' && alerts.value.events.every((e) => e.flagged)).toBe(true);
+  });
+});

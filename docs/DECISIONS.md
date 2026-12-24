@@ -1730,6 +1730,52 @@ from spending the day's caps, and which headers protect a page that shows text f
   The 4 CPU-hours are shared with Kola's other Vercel projects; the CDN cache keeps real use far
   below the limit.
 
+- **D10. Colour contrast** (8b-3 review, item 2). Both themes' tokens live in `web/src/styles.css`,
+  and `web/scripts/check-contrast.mjs` checks every pairing the page uses in CI: text 4.5:1, chart
+  marks 3:1. It also fails if the dark tokens written for the switch and for the system setting
+  drift apart. The lowest ratio for each colour:
+
+  | Colour | Minimum | Light theme | Dark theme |
+  |---|---|---|---|
+  | `text` | 4.5:1 | 14.99 (on `alert-soft`) | 10.40 (on `info-soft`) |
+  | `text-2` (secondary text) | 4.5:1 | 6.32 (on `alert-soft`) | 5.76 (on `info-soft`) |
+  | `accent` | 4.5:1 | 4.75 (on `accent-soft`) | 8.00 (on `accent-soft`) |
+  | `alert` (flag text, chips) | 4.5:1 | 5.28 (on `alert-soft`) | 5.11 (on `alert-soft`) |
+  | `alert` (flagged dots, threshold line) | 3:1 | 5.72 (on the shaded band) | 5.73 (on the shaded band) |
+  | `warn` | 4.5:1 | 4.86 (on `warn-soft`) | 7.47 (on `warn-soft`) |
+  | `ok` | 4.5:1 | 4.78 (on `ok-soft`) | 7.12 (on `ok-soft`) |
+  | `info` | 4.5:1 | 5.72 (on `info-soft`) | 6.83 (on `info-soft`) |
+  | `surface` (button text on `accent`) | 4.5:1 | 5.47 | 11.72 |
+  | `dot` (chart dots) | 3:1 | 3.49 (on the shaded band) | 4.44 (on the shaded band) |
+
+  Colour is never the only signal: a flagged row carries a "Flagged" chip, and an alert lists its
+  rules and model score in words.
+- **D11. Screen readers hear a summary, not each row** (8b-3 review, item 1). A polite live region
+  says what arrived in the feed at most every 10 s ("12 new events, 2 flagged"), and nothing when
+  nothing arrived. At 1.5 events a second, a row-by-row announcement would make a screen reader
+  unusable. The detail panel takes focus when it opens and closes with Escape.
+- **D12. Amounts in their own currency** (8b-3 review, item 3). `money()` divides by the currency's
+  own minor-unit factor, read from `Intl.NumberFormat`, and shows the narrow symbol: `₦1,250.00`,
+  `£45.99`, `$1.00`, `€2,500.50`. It was dividing by 100 for every currency, which happened to be
+  right for all four the generator uses; a currency without a minor unit is now right too.
+- **D13. Light and dark themes** (Kola, 24 Dec). The server renders no theme, so a cached page
+  holds no visitor's choice; the CSS follows the system setting. The switch stores the choice in
+  `localStorage` (`fraudsvc-theme`), and an inline script in `index.html` applies it before the
+  first paint, so a returning visitor sees no flash of the wrong theme. That script is hashed into
+  the CSP like the others (D3).
+- **D14. The sample-data view, `/sample`.** The dashboard on 420 real scored events recorded from
+  the local demo (seed 44, 300 accounts, 1.5 a second), played back in the browser at the demo's
+  rate, starting at 07:00 simulated time. It is labelled "Sample data" in a banner and in the status
+  light, and the live page offers it in the notice while the free server wakes, is full, is done
+  for the day, or has given up. It makes no network calls and lives in a lazy chunk (22 KB
+  compressed), so the live page doesn't load it.
+  - *Problem solved:* a visitor who arrives while Render sleeps saw only a "waking" line and empty
+    panels for up to a minute; and before 8c nobody could see the populated page at all (the
+    sandbox has no browser), so the visual review had nothing to look at.
+  - *Traded away:* a second route to keep in step with the dashboard, and 177 KB of recorded data
+    in the repository, regenerated from the demo rather than edited.
+  - *What breaks if changed:* unlabelled, recorded events would pass for live ones.
+
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else
 changes; the page itself works.

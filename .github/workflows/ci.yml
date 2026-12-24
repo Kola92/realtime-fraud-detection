@@ -157,6 +157,9 @@ jobs:
       # may bypass it (step 8b review, change 4).
       - name: No raw HTML
         run: scripts/check-no-raw-html.sh
+      # Text 4.5:1 and chart marks 3:1 in both themes (8b-3 review, item 2).
+      - name: Colour contrast
+        run: node scripts/check-contrast.mjs
       # High and critical findings in production dependencies fail the run (change 3). A
       # finding that can't be fixed yet goes in web/AUDIT_EXCEPTIONS.md with a date and reason.
       - name: Audit production dependencies

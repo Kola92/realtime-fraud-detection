@@ -1,0 +1,158 @@
+:host {
+  display: block;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -3rem;
+  z-index: 20;
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.skip:focus {
+  top: 0.75rem;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  backdrop-filter: saturate(160%) blur(12px);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+.bar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0.65rem 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-size: 1.05rem;
+}
+.brand .name span {
+  color: var(--accent);
+}
+.logo {
+  width: 28px;
+  height: 28px;
+}
+.logo .shield {
+  fill: var(--accent);
+}
+.logo .pulse {
+  fill: none;
+  stroke: var(--surface);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+nav {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+nav a {
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+nav a:hover {
+  color: var(--text);
+}
+nav a.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.theme {
+  margin-left: auto;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+.theme:hover {
+  transform: rotate(-12deg);
+}
+.theme svg {
+  width: 18px;
+  height: 18px;
+  grid-area: 1 / 1;
+}
+.moon {
+  fill: var(--text);
+}
+.sun {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.sun circle {
+  fill: var(--warn);
+  stroke: none;
+}
+
+/* Show the icon of the theme the button switches to: a moon in light mode, a sun in dark. */
+.sun {
+  display: none;
+}
+:host-context(:root[data-theme='dark']) .sun {
+  display: block;
+}
+:host-context(:root[data-theme='dark']) .moon {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :host-context(:root:not([data-theme='light'])) .sun {
+    display: block;
+  }
+  :host-context(:root:not([data-theme='light'])) .moon {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .bar-inner {
+    gap: 0.75rem;
+    padding: 0.55rem 0.9rem;
+  }
+  .brand .name {
+    display: none;
+  }
+  nav a {
+    padding: 0.3rem 0.7rem;
+  }
+}

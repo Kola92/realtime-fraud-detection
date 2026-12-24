@@ -1,2 +1,40 @@
-<nav><a routerLink="/">Dashboard</a> · <a routerLink="/about">About</a></nav>
-<main><router-outlet /></main>
+<a class="skip" href="#main">Skip to the dashboard</a>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" routerLink="/" aria-label="Real-time fraud detection, home">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          class="shield"
+          d="M16 2 4 6.5v8.2C4 22.3 9.1 28.4 16 30c6.9-1.6 12-7.7 12-15.3V6.5Z"
+        />
+        <path class="pulse" d="M7.5 17h4.2l2.1-5 3.6 9 2.4-6h4.7" />
+      </svg>
+      <span class="name">fraud<span>svc</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }"
+        >Dashboard</a
+      >
+      <a routerLink="/about" routerLinkActive="active">How it works</a>
+    </nav>
+    <button
+      type="button"
+      class="theme"
+      (click)="theme.toggle()"
+      [attr.aria-pressed]="theme.theme() === null ? null : theme.theme() === 'dark'"
+      aria-label="Dark mode"
+      title="Switch between light and dark"
+    >
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+      </svg>
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.2" />
+        <path
+          d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"
+        />
+      </svg>
+    </button>
+  </div>
+</header>
+<main id="main"><router-outlet /></main>

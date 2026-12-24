@@ -168,7 +168,18 @@ try {
     res.headers.get('cache-control') === NORMAL && !!res.headers.get('content-security-policy'),
   );
 
-  // 5. The server render never asked for alerts and never opened a socket (decision A).
+  // 5. The sample-data view renders the recorded stats on the server, labelled, with no API.
+  ({ res, html } = await get('/sample'));
+  check(
+    'sample: labelled, with recorded stats and the normal cache',
+    res.status === 200 &&
+      html.includes('Sample data.') &&
+      html.includes('>420<') &&
+      res.headers.get('cache-control') === NORMAL,
+    res.headers.get('cache-control'),
+  );
+
+  // 6. The server render never asked for alerts and never opened a socket (decision A).
   check('server never fetched alerts', hits.alerts === 0, `alerts ${hits.alerts}`);
   check('server never opened a WebSocket', hits.upgrades === 0, `upgrades ${hits.upgrades}`);
 } finally {
