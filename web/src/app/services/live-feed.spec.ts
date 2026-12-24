@@ -7,7 +7,9 @@ import {
   FEED_SIZE,
   GIVE_UP_AFTER_MS,
   HEARTBEAT_MS,
+  HIDDEN_PAUSE_MS,
   LiveFeed,
+  PAGE_VISIBILITY,
   SOCKET_FACTORY,
   SocketLike,
 } from './live-feed';
@@ -73,6 +75,20 @@ class FakeClock {
   }
 }
 
+class FakeVisibility {
+  isHidden = false;
+  private listeners: (() => void)[] = [];
+  hidden = () => this.isHidden;
+  onChange = (listener: () => void) => {
+    this.listeners.push(listener);
+    return () => (this.listeners = this.listeners.filter((l) => l !== listener));
+  };
+  set(hidden: boolean): void {
+    this.isHidden = hidden;
+    this.listeners.forEach((l) => l());
+  }
+}
+
 function event(n: number): SlimEvent {
   return {
     txn_id: `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
@@ -100,15 +116,17 @@ function feedEvent(n: number): FeedEvent {
 function setup(platform = 'browser') {
   const sockets: FakeSocket[] = [];
   const clock = new FakeClock();
+  const visibility = new FakeVisibility();
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: platform },
       { provide: SOCKET_FACTORY, useValue: (url: string) => sockets[sockets.push(new FakeSocket(url)) - 1] },
       { provide: FEED_CLOCK, useValue: clock },
+      { provide: PAGE_VISIBILITY, useValue: visibility },
     ],
   });
   const feed = TestBed.inject(LiveFeed);
-  return { feed, sockets, clock, last: () => sockets[sockets.length - 1] };
+  return { feed, sockets, clock, visibility, last: () => sockets[sockets.length - 1] };
 }
 
 describe('LiveFeed', () => {
@@ -225,5 +243,65 @@ describe('LiveFeed', () => {
     clock.advance(HEARTBEAT_MS * 2);
     expect(socket.sent.length).toBe(2);
     expect(socket.closed).toBe(true);
+  });
+
+  describe('a hidden tab (8b-2 review, section 3)', () => {
+    function live() {
+      const t = setup();
+      t.feed.connect();
+      t.last().openNow();
+      t.last().receive({ type: 'snapshot', pass: 1, events: [feedEvent(1)] });
+      return t;
+    }
+
+    it(`stays connected when hidden for ${HIDDEN_PAUSE_MS / 1000 - 1} s`, () => {
+      const { feed, clock, visibility, last } = live();
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS - 1000);
+      expect(last().closed).toBe(false);
+      expect(feed.status()).toBe('live');
+    });
+
+    it(`closes normally and shows paused after ${HIDDEN_PAUSE_MS / 1000} s hidden`, () => {
+      const { feed, clock, visibility, last } = live();
+      const socket = last();
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS);
+      expect(socket.closed).toBe(true);
+      expect(feed.status()).toBe('paused');
+      socket.drop(1000); // the close event arrives: no reconnect while hidden
+      clock.advance(10 * 60_000);
+      expect(feed.status()).toBe('paused');
+    });
+
+    it('reconnects when the tab is visible again', () => {
+      const { feed, sockets, clock, visibility } = live();
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS);
+      visibility.set(false);
+      expect(sockets.length).toBe(2);
+      expect(feed.status()).toBe('connecting');
+    });
+
+    it('a short hide resets the clock', () => {
+      const { feed, clock, visibility } = live();
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS - 1000);
+      visibility.set(false);
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS - 1000);
+      expect(feed.status()).toBe('live');
+    });
+
+    it('does not reconnect after limit, even when visible again', () => {
+      const { feed, sockets, clock, visibility, last } = live();
+      last().receive({ type: 'limit' });
+      last().drop(1000);
+      visibility.set(true);
+      clock.advance(HIDDEN_PAUSE_MS);
+      visibility.set(false);
+      expect(feed.status()).toBe('limit');
+      expect(sockets.length).toBe(1);
+    });
   });
 });

@@ -1269,3 +1269,52 @@ The single job before it took 72 to 104 s for pytest alone.
   `outerHTML`, `insertAdjacentHTML`, `bypassSecurityTrust` and `document.write`, in templates and
   in TypeScript. A component that sets `nativeElement.innerHTML` fails it.
 - **The web job's time budget:** warn at 90 s, fail at 180 s.
+
+## Entry 36: The dashboard page, and hidden tabs paused (step 8b, commit 8b-3)
+
+**The page** replaces the spike's home route at `/`. It is one standalone `OnPush` component with
+signals, plain CSS, and one hand-written SVG chart:
+- **Header:** the title, the simulated clock (the newest event's time, or `/stats`'
+  `last_occurred_at` before events arrive), and a "Replay N" badge from the second pass on.
+- **One notice line** saying why live data isn't flowing, if it isn't:
+
+  | Case | Line | Button |
+  |---|---|---|
+  | `limit` | "starts again at 00:00 UTC (HH:MM your time)" | none |
+  | `full` | the demo is full | Try again |
+  | `gave-up` | the server didn't answer | Try again |
+  | `paused` | the hidden-tab line | none |
+  | waking | the waking line | none |
+  | a REST 429 | "Live data is paused until 00:00 UTC" | none |
+
+  A server render that timed out shows the waking line only until the socket is live.
+- **Tiles:** events in the window, flagged and flag rate from `/stats`. Scoring time p50 and p99
+  comes from the feed's `score_latency_ms`, labelled "last N events".
+- **Chart:** anomaly scores of the feed's events, oldest left, flagged dots in the alert colour,
+  and the model's threshold as a dashed line. The `aria-label` and caption say the same in
+  words.
+- **Live feed:** time, amount, channel, category, score and flag, newest first.
+- **Alerts:** live flagged events merged with the 50 from REST, newest first, without repeats,
+  each with its rule codes and model score. A new pass clears the REST alerts.
+- **Model card:** version, trees, threshold, train and test dates, and the offline results table
+  with its synthetic-data note.
+
+**Hidden tabs** (Chat 2's 8b-2 review, section 3):
+- `LiveFeed` listens to the Page Visibility API.
+- After 60 s hidden, it closes the socket normally and shows "Paused while this tab is in the
+  background".
+- Visible again, it reconnects, except after `limit`.
+- Five tests: 59 s stays open, 60 s closes and stays paused, visible reconnects, a short hide
+  resets the clock, and nothing after `limit`.
+- Making it ignore visibility fails two of them.
+
+**Tests:** 43 Vitest tests. Three mutants were caught: alerts without the de-duplication, the
+waking line shown while live, and alerts fetched on the server. The waking-while-live mutant
+first survived, which is how a test for it was added.
+
+**Checked against the local demo:**
+- Uvicorn and the demo process were on the sandbox's Redis, and the SSR server ran with
+  `FRAUDSVC_API_URL`.
+- A server render took 0.2 s and carried the stats and the model card in the HTML.
+- With an unreachable API, the page rendered with the waking line and empty tiles.
+- A WebSocket viewer got a 20-event snapshot, then live events.

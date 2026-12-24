@@ -1,5 +1,5 @@
 import { Injectable, InjectionToken, PLATFORM_ID, computed, inject, signal } from '@angular/core';
-import { isPlatformBrowser } from '@angular/common';
+import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { ApiConfig } from './api-config';
 import { FeedEvent, SocketMessage } from './models';
 
@@ -11,6 +11,9 @@ export const BACKOFF_S = [1, 2, 4, 8, 16, 30];
 export const GIVE_UP_AFTER_MS = 120_000;
 /** The client heartbeat that keeps Render awake while a tab is open (ADR-015 D2). */
 export const HEARTBEAT_MS = 60_000;
+/** A tab hidden this long is disconnected, so a forgotten tab can't keep Render awake or
+ * spend the day's caps on nobody (8b-2 review, section 3). */
+export const HIDDEN_PAUSE_MS = 60_000;
 /** The server closes a slow viewer, or the 21st, with 1013 (ADR-016 D7). */
 export const CLOSE_TRY_AGAIN = 1013;
 
@@ -20,12 +23,21 @@ export const CLOSE_TRY_AGAIN = 1013;
  * - `waking`: a drop or failed connect, retrying with backoff;
  * - `limit`: the daily cap was reached, never reconnects (ADR-015 D3);
  * - `full`: closed with 1013, reconnects only on retry();
- * - `gave-up`: 2 minutes of failures, reconnects only on retry().
+ * - `gave-up`: 2 minutes of failures, reconnects only on retry();
+ * - `paused`: the tab was hidden for 60 s; reconnects when it is visible again.
  *
  * A browser can't see the HTTP status of a refused handshake, so a 403 for a wrong origin
  * looks like any failed connect: it backs off and then gives up.
  */
-export type FeedStatus = 'idle' | 'connecting' | 'live' | 'waking' | 'limit' | 'full' | 'gave-up';
+export type FeedStatus =
+  | 'idle'
+  | 'connecting'
+  | 'live'
+  | 'waking'
+  | 'limit'
+  | 'full'
+  | 'gave-up'
+  | 'paused';
 
 export interface SocketLike {
   onopen: ((ev: unknown) => void) | null;
@@ -39,6 +51,26 @@ export interface SocketLike {
 export const SOCKET_FACTORY = new InjectionToken<(url: string) => SocketLike>('SOCKET_FACTORY', {
   providedIn: 'root',
   factory: () => (url: string) => new WebSocket(url) as unknown as SocketLike,
+});
+
+/** Whether the page is hidden, and a way to hear when that changes (Page Visibility API). */
+export interface Visibility {
+  hidden(): boolean;
+  onChange(listener: () => void): () => void;
+}
+
+export const PAGE_VISIBILITY = new InjectionToken<Visibility>('PAGE_VISIBILITY', {
+  providedIn: 'root',
+  factory: () => {
+    const doc = inject(DOCUMENT);
+    return {
+      hidden: () => doc.visibilityState === 'hidden',
+      onChange: (listener: () => void) => {
+        doc.addEventListener('visibilitychange', listener);
+        return () => doc.removeEventListener('visibilitychange', listener);
+      },
+    };
+  },
 });
 
 /** Timers, injectable so tests can drive time. */
@@ -65,6 +97,7 @@ export class LiveFeed {
   private readonly url = inject(ApiConfig).wsUrl;
   private readonly open = inject(SOCKET_FACTORY);
   private readonly clock = inject(FEED_CLOCK);
+  private readonly visibility = inject(PAGE_VISIBILITY);
 
   private readonly _status = signal<FeedStatus>('idle');
   private readonly _events = signal<FeedEvent[]>([]);
@@ -84,6 +117,8 @@ export class LiveFeed {
   private retryTimer: unknown = null;
   private heartbeat: unknown = null;
   private stopped = false;
+  private hiddenTimer: unknown = null;
+  private stopWatching: (() => void) | null = null;
 
   /** Opens the socket. Does nothing outside the browser (ADR-004, plan section 2.4). */
   connect(): void {
@@ -91,7 +126,8 @@ export class LiveFeed {
       return;
     }
     this.stopped = false;
-    if (this._status() === 'idle') {
+    this.watchVisibility();
+    if (this._status() === 'idle' || this._status() === 'paused') {
       this._status.set('connecting');
     }
     const socket = this.open(this.url);
@@ -121,8 +157,56 @@ export class LiveFeed {
   disconnect(): void {
     this.stopped = true;
     this.clearTimers();
+    this.clearHiddenTimer();
+    this.stopWatching?.();
+    this.stopWatching = null;
     this.socket?.close();
     this.socket = null;
+  }
+
+  private watchVisibility(): void {
+    if (this.stopWatching) {
+      return;
+    }
+    this.stopWatching = this.visibility.onChange(() => this.onVisibilityChange());
+    if (this.visibility.hidden()) {
+      this.onVisibilityChange();
+    }
+  }
+
+  private onVisibilityChange(): void {
+    if (this.visibility.hidden()) {
+      if (this.hiddenTimer === null && this._status() !== 'limit') {
+        this.hiddenTimer = this.clock.setTimeout(() => this.pauseHidden(), HIDDEN_PAUSE_MS);
+      }
+      return;
+    }
+    this.clearHiddenTimer();
+    if (this._status() === 'paused') {
+      this.attempt = 0;
+      this.failingSince = null;
+      this.connect();
+    }
+  }
+
+  /** Hidden for 60 s: close normally and wait for the tab to be visible again. */
+  private pauseHidden(): void {
+    this.hiddenTimer = null;
+    if (this._status() === 'limit') {
+      return;
+    }
+    this.stopped = true;
+    this.clearTimers();
+    this._status.set('paused');
+    this.socket?.close(1000);
+    this.socket = null;
+  }
+
+  private clearHiddenTimer(): void {
+    if (this.hiddenTimer !== null) {
+      this.clock.clearTimeout(this.hiddenTimer);
+      this.hiddenTimer = null;
+    }
   }
 
   private onMessage(data: unknown): void {
