@@ -1420,3 +1420,23 @@ Mutants caught: the old fallback in production; a feed that ignores the missing 
 that still sends the request; a dashboard that misses the no-API line on the server render; a CSP
 that still names localhost; `*.vercel.app` back in the build list.
 
+## Entry 41: the demo opens at 08:00, and the sample recorded again (step 8c-2)
+
+Kola chose 08:00 for the demo's start. The timeline now cuts at day 14, 08:00 UTC; the night of
+day 14 joins the warm-up (ADR-015 Amendment 1). `scripts/measure_start.py` scores the first
+published events with the scorer's own features, rules and model:
+- the old 00:00 start opened on a card-testing burst: 11 of the first 19 events flagged (57.9%);
+- the 08:00 start's first hour is 42 ordinary events, none flagged, and the first flag is event
+  141, about 2 min 20 s in at 1 a second; over the first 1,000 events, 1.6% flagged.
+
+The sample-data view was recorded again from the 08:00 start with `scripts/record_sample.py`
+(now in the repo instead of my sandbox): the real demo against a local Redis, watched over its
+WebSocket, 1,000 events, 16 flagged. With only two flags in the first 420 events, 1,000 keeps the
+view interesting; the lazy chunk grows from 22 KB to 78 KB compressed. Playback starts just before
+the first flag, so a visitor sees one within about 5 s (ADR-017 D14).
+
+The plan's change 6 (hide the repo link while the repo is private) needed no code: the site has
+no link to the repo.
+
+Tests: Python 1 new (the 08:00 cut); Vitest 103 (1 new: the first flag within 9 steps); smoke 30.
+

@@ -1470,6 +1470,30 @@ redis.io Redis Cloud "Essentials plans", "Configure CIDR allow list" and "TLS"; 
 article 33138489404818 (inactivity); docs.github.com "Disabling and enabling a workflow";
 vercel.com/docs/plans/hobby; vercel.com/docs/frameworks/more-frameworks.
 
+### ADR-015 Amendment 1: the demo opens at 08:00 UTC (step 8c-2, 24 Dec 2026)
+
+**Problem solved:** the demo published from day 14 at 00:00 UTC, so the first visitor after a
+deploy, and after every loop (ADR-016 D11), saw night-time traffic first. Kola chose 08:00.
+
+**Decision:** `build_timeline` cuts at day 14, 08:00 UTC on the simulated clock the dashboard
+shows (09:00 at the accounts' home time in Lagos). Day 14 from 00:00 to 07:59 moves into the
+warm-up, which is replayed into the seeded state and never published.
+
+**Measured** with `scripts/measure_start.py` (the scorer's own features, rules and model, on seed
+44's timeline):
+
+| | Start 00:00 | Start 08:00 |
+|---|---|---|
+| Warm-up events / published | 9,711 / 32,107 | 9,833 / 31,985 |
+| First simulated hour | 19 events, 11 flagged (57.9%), all one card-testing burst (R001 7, R003 4) | 42 events, 0 flagged |
+| First 1,000 events | 28 flagged (2.80%) | 16 flagged (1.60%) |
+| First flagged event | event 5 | event 141 (about 2 min 20 s at 1 a second) |
+
+The old start opened on a fraud burst, so the first visitor saw more than half the events flagged,
+which misrepresents a 1.4% offline alert rate. The new start opens on ordinary daytime traffic, and
+the first flag arrives about two minutes in. The start only matters after a deploy or a loop: the
+producer's cursor carries on across sleeps.
+
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
 **Status:** Accepted, 24 Dec 2026 (Chat 2 review of the step 8a plan). The WebSocket parts land
@@ -1776,12 +1800,16 @@ from spending the day's caps, and which headers protect a page that shows text f
   `localStorage` (`fraudsvc-theme`), and an inline script in `index.html` applies it before the
   first paint, so a returning visitor sees no flash of the wrong theme. That script is hashed into
   the CSP like the others (D3).
-- **D14. The sample-data view, `/sample`.** The dashboard on 420 real scored events recorded from
-  the local demo (seed 44, 300 accounts, 1.5 a second), played back in the browser at the demo's
-  rate, starting at 07:00 simulated time. It is labelled "Sample data" in a banner and in the status
+- **D14. The sample-data view, `/sample`.** The dashboard on 1,000 real scored events recorded
+  from the local demo (seed 44, 300 accounts, 1.5 a second) with `scripts/record_sample.py`, from
+  the demo's 08:00 UTC start (re-recorded in step 8c-2; the first recording had 420 events from
+  00:18), played back in the browser at the demo's rate. Playback starts 8 events before the
+  first flagged one (event 141, 10:55 simulated time), with the 20 before that as the snapshot, so
+  a visitor sees a flag within about 5 s instead of after 90 s; the stats cover the whole
+  recording, and the next pass plays it from the start. It is labelled "Sample data" in a banner and in the status
   light, and the live page offers it in the notice while the free server wakes, is full, is done
-  for the day, or has given up. It makes no network calls and lives in a lazy chunk (22 KB
-  compressed), so the live page doesn't load it.
+  for the day, or has given up. It makes no network calls and lives in a lazy chunk (78 KB
+  compressed with 1,000 events; 22 KB with 420), so the live page doesn't load it.
   - *Problem solved:* a visitor who arrives while Render sleeps saw only a "waking" line and empty
     panels for up to a minute; and before 8c nobody could see the populated page at all (the
     sandbox has no browser), so the visual review had nothing to look at.
