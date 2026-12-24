@@ -1,0 +1,35 @@
+# The hosted demo on Render (ADR-015 D1; 8c plan review, changes 2 and 3). Kola creates the
+# service from this file with Render's New Blueprint button and pastes REDIS_URL into the form
+# himself; it never goes in the repo.
+services:
+  - type: web
+    name: fraudsvc-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    # One instance: the single-scorer rule depends on it (ADR-014), and the lease covers the
+    # overlap during a deploy.
+    numInstances: 1
+    branch: main
+    # Deploy a new main commit only after its GitHub checks pass.
+    autoDeployTrigger: checksPass
+    # Runtime packages only, then train the model and fail the build unless its threshold is
+    # the evaluated 0.573152593859 to 12 significant digits (ADR-013, ruling 2D).
+    buildCommand: >-
+      pip install -r requirements.lock &&
+      pip install --no-deps -e . &&
+      python scripts/train_model.py &&
+      python scripts/check_model.py
+    startCommand: python -m fraudsvc.demo
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.18 # the patch version CI uses
+      - key: FRAUDSVC_HOST
+        value: 0.0.0.0 # Settings defaults to 127.0.0.1; Render's router needs 0.0.0.0
+      - key: FRAUDSVC_ALLOW_REMOTE_REDIS
+        value: "1" # Settings refuses a Redis on another machine without it
+      - key: FRAUDSVC_ALLOWED_ORIGINS
+        value: https://fraudsvc-dashboard.vercel.app
+      - key: REDIS_URL
+        sync: false # Render asks for it when the service is created

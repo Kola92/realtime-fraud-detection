@@ -1440,3 +1440,20 @@ no link to the repo.
 
 Tests: Python 1 new (the 08:00 cut); Vitest 103 (1 new: the first flag within 9 steps); smoke 30.
 
+## Entry 42: the deploy files (step 8c-3)
+
+Nothing is created on Render yet. This commit adds what the deploy needs, for Chat 2's review
+first (ADR-015 Amendment 2):
+- `requirements.lock` is runtime only, and `requirements-dev.lock` adds the test and lint tools.
+  A fresh venv with only the runtime file installs cleanly, trains and checks the model, and runs
+  the demo with Render's settings.
+- `render.yaml`: one free Frankfurt service that deploys `main` once its checks pass, and whose
+  build trains and checks the model.
+- `Settings` no longer shows the Redis URL in its `repr`, and a test proves the password never
+  reaches the logs or the API's responses.
+- `keepalive.yml` calls `/ready` weekly, once the repository variable `DEMO_URL` is set.
+- The README explains how to run the project locally, how it's hosted, and how to recover if the
+  database is deleted.
+
+Tests: Python 5 new (two lock checks, the `repr`, and the password check on two entry points).
+

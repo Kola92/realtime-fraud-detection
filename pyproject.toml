@@ -39,7 +39,7 @@ markers = [
 line-length = 100
 
 [tool.ruff.lint]
-# Pinned to exactly the 413 rules ruff 0.16.10 (requirements.lock) enables by default, so lint
+# Pinned to exactly the 413 rules ruff 0.16.10 (requirements-dev.lock) enables by default, so lint
 # results stop depending on the installed ruff's defaults. 0.17.7, for example, drops seven DTZ
 # rules from its defaults, which is how a needed noqa looked dead (mistakes row 17). To change
 # the rules, edit this list in its own commit and run ruff on the locked version.

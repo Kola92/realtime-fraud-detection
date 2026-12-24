@@ -1494,6 +1494,38 @@ which misrepresents a 1.4% offline alert rate. The new start opens on ordinary d
 the first flag arrives about two minutes in. The start only matters after a deploy or a loop: the
 producer's cursor carries on across sleeps.
 
+### ADR-015 Amendment 2: the deploy files (step 8c-3, 24 Dec 2026)
+
+From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Settings`:
+- **Two lock files.** `requirements.lock` is runtime only (29 packages); `requirements-dev.lock`
+  adds iniconfig, packaging, pluggy, Pygments, pytest and ruff at the same versions. Render
+  installs the first; CI and the laptop install the second (the laptop's venv already has it all).
+  A test keeps the two in step. Checked in a fresh venv with only the runtime file: `pip check`
+  clean, all 41 modules import, `train_model.py` trains (78 s, 352 MB peak) and `check_model.py`
+  passes, and `python -m fraudsvc.demo` with `render.yaml`'s variables listens on 0.0.0.0 and
+  answers `/health` and `/ready` 200 against a local Redis.
+- **`render.yaml`:**
+  - one free web service, Frankfurt, one instance;
+  - `autoDeployTrigger: checksPass`, so a new `main` commit deploys only after its GitHub checks
+    pass;
+  - the build trains the model and fails unless the threshold is 0.573152593859;
+  - `healthCheckPath: /health`;
+  - `PYTHON_VERSION` 3.13.18, CI's patch version;
+  - `FRAUDSVC_HOST=0.0.0.0`;
+  - `FRAUDSVC_ALLOW_REMOTE_REDIS=1`, since `Settings` refuses a Redis on another machine without
+    it and the service would exit with status 2;
+  - `FRAUDSVC_ALLOWED_ORIGINS` set to the Vercel production origin;
+  - `REDIS_URL` with `sync: false`, so Render asks Kola for it and it never sits in the repo.
+- **The Redis URL never comes back out.** `Settings.redis_url` is left out of `repr`. A test
+  starts `fraudsvc.demo` and `fraudsvc.api` with a password in the URL and an unreachable Redis,
+  reads the API's `/health`, `/ready` and `/api/v1/stats`, and finds the password in none of the
+  output or responses, though redis-py's connection error is there. Mutants: logging the URL at
+  start, and putting `redis_url` back in `repr`, each fail it.
+- **Keep-alive (D7):** `.github/workflows/keepalive.yml`, weekly and manual, calls `/ready` with
+  retries for about 3 minutes. The address comes from the repository variable `DEMO_URL`, a
+  public address rather than a secret; unset, the job does nothing. No secrets, no checkout, no
+  third-party actions, and no token permissions.
+
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
 **Status:** Accepted, 24 Dec 2026 (Chat 2 review of the step 8a plan). The WebSocket parts land

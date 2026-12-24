@@ -1,0 +1,30 @@
+# Keeps the free Redis Cloud database from being deleted for inactivity (ADR-015 D7).
+# Redis deletes a free database after 14 days without a read or write; /ready does a SET with a
+# short TTL. Weekly, plus a manual run. The demo's address comes from the repository variable
+# DEMO_URL (a public address, not a secret); with it unset, the job says so and does nothing.
+# No secrets, no checkout, no third-party actions.
+name: keepalive
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Call /ready, riding out a cold start of up to about 3 minutes
+        env:
+          DEMO_URL: ${{ vars.DEMO_URL }}
+        run: |
+          if [ -z "$DEMO_URL" ]; then
+            echo "::notice::DEMO_URL is not set; nothing to keep alive yet."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 \
+            --retry 8 --retry-delay 20 --retry-all-errors \
+            "${DEMO_URL%/}/ready"
