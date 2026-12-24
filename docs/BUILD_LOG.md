@@ -1233,3 +1233,39 @@ in the browser.
 - `npm audit --omit=dev --audit-level=high` gating, with exceptions in `web/AUDIT_EXCEPTIONS.md`
   (none today); the full audit reported only;
 - the unit tests, then `ng build`.
+
+## Entry 35: CI split into two parallel Python jobs (step 8b, before 8b-3)
+
+Chat 2 passed 8b-2. It noted that the same tests had taken 64, 71, 104 and 73 s on different
+runners, close to the 120 s limit, and asked for a split before 8b-3.
+
+**The split.**
+- `test-core` runs everything not marked `redis`, with `RUN_SLOW_TESTS=1`, plus ruff.
+- `test-redis` runs the `redis` tests against the Redis 7.0.15 service.
+- Each has its own 90 s warning and 120 s limit, through `scripts/ci_timed_pytest.sh`. The script
+  also fails on any skipped test.
+- `suite-complete` runs after both. It fails unless their passed counts add up to
+  `pytest --collect-only`'s total, 369 today.
+- The two selections are complements, so a test with a new marker still lands in `test-core`.
+  The check catches a selection drifting: `-m "not redis and not slow"` in `test-core` gave 276 +
+  92 = 368, which it rejects.
+
+**First run (`88383ab`):**
+
+| Job | Time |
+|---|---|
+| `test-core` | 277 passed, 26.7 s |
+| `test-redis` | 92 passed, 39.6 s |
+| `web` | 18.8 s |
+| Whole run, wall clock | 77 s |
+
+The single job before it took 72 to 104 s for pytest alone.
+
+**Also:**
+- **`test_same_seed_gives_identical_output`** generates twice from a 30-account population instead
+  of regenerating the module's 400. A determinism test has to generate twice, so it can't just
+  compare against the fixture.
+- **The web job's raw-HTML check** (`web/scripts/check-no-raw-html.sh`) now catches `innerHTML`,
+  `outerHTML`, `insertAdjacentHTML`, `bypassSecurityTrust` and `document.write`, in templates and
+  in TypeScript. A component that sets `nativeElement.innerHTML` fails it.
+- **The web job's time budget:** warn at 90 s, fail at 180 s.

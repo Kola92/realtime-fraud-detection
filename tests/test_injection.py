@@ -121,10 +121,16 @@ def test_instances_respect_warm_up_and_period_end(population, traffic):
             assert after >= CFG.start + timedelta(days=7)
 
 
-def test_same_seed_gives_identical_output(population, traffic):
-    again = inject(population, CFG)
-    assert dumps(again.events) == dumps(traffic.events)
-    assert dict(again.truth) == dict(traffic.truth)
+def test_same_seed_gives_identical_output():
+    """Two runs from the same seed are byte-identical. A determinism test has to generate
+    twice, so it uses a 30-account population: the same code path at a small fraction of the
+    cost of generating the module's 400 accounts a second time (step 8b-2 review, section 2)."""
+    small = GeneratorConfig(n_accounts=30, days=40, seed=7)
+    first = inject(build_population(small), small)
+    again = inject(build_population(small), small)
+    assert first.events and first.truth  # the small run still injects fraud
+    assert dumps(again.events) == dumps(first.events)
+    assert dict(again.truth) == dict(first.truth)
 
 
 def test_account_does_not_depend_on_population_size():

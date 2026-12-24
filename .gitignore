@@ -31,3 +31,4 @@ Thumbs.db
 *.egg-info/
 build/
 .eggs/
+pytest-output.txt
