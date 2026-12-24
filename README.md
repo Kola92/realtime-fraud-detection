@@ -78,3 +78,33 @@ was read (BUILD_LOG Entry 16):
 The demo database will run on a free tier without TLS. The data is
 synthetic. A real deployment needs TLS (a paid tier or self-hosted
 Redis). See ADR-014.
+
+## Run it yourself
+
+Python 3.13 and a local Redis 7:
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.lock && pip install --no-deps -e .
+python scripts/train_model.py && python scripts/check_model.py   # about a minute
+pytest -q                                                        # add REDIS_URL for the Redis tests
+REDIS_URL=redis://127.0.0.1:6379/0 FRAUDSVC_ALLOWED_ORIGINS=http://localhost:4200 \
+  python -m fraudsvc.demo                                        # API, scorer and producer on :8000
+```
+
+`requirements.lock` holds the runtime packages only (what the hosted demo installs);
+`requirements-dev.lock` adds pytest and ruff at the same versions. The dashboard is in `web/`
+(`npm ci`, then `npm start`).
+
+## Hosting
+
+The API, scorer and producer run as one free Render web service, described in `render.yaml`:
+the build installs `requirements.lock`, trains the model and fails unless its threshold is the
+evaluated one; a new `main` commit deploys only after its GitHub checks pass. The dashboard runs
+on Vercel. A weekly GitHub Actions job (`keepalive.yml`) calls `/ready` so the free Redis
+database isn't deleted for inactivity; it needs the repository variable `DEMO_URL` set to the
+Render service's address.
+
+**If the free database is deleted anyway** (Redis deletes it after 14 days without activity):
+create a new free database, put its URL in the Render service's `REDIS_URL`, and redeploy. The
+demo seeds itself on start.

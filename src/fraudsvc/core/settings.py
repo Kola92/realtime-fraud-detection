@@ -11,7 +11,7 @@ this project to at most 10.
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -63,7 +63,9 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    redis_url: str
+    # The URL carries the database password, so it is left out of repr (and of any log line or
+    # error that prints the settings): 8c plan review, change 4.
+    redis_url: str = field(repr=False)
     prefix: str = ""
     host: str = "127.0.0.1"
     port: int = DEFAULT_PORT
