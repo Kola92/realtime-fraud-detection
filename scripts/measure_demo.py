@@ -39,6 +39,7 @@ import uvicorn
 from websockets.sync.client import connect
 
 from fraudsvc.api.app import SERVER_OPTIONS, create_app
+from fraudsvc.api.live import SNAPSHOT_EVENTS
 from fraudsvc.api.reader import WINDOW_ALERTS
 from fraudsvc.core.settings import (
     DAILY_EVENT_CAP,
@@ -366,7 +367,7 @@ def measure_api(client: redis.Redis, url: str, names: StreamNames, args) -> dict
     )
     print(
         f"  WebSocket: {ws_msg:.0f} B per event message, {sum(snapshots) / len(snapshots):,.0f} B "
-        "per snapshot of 50"
+        f"per snapshot of {SNAPSHOT_EVENTS}"
     )
     print(f"  REST, bytes plain / gzipped ({alerts_held} alerts held):")
     for path, (plain, zipped) in sizes.items():

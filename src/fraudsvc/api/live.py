@@ -26,7 +26,9 @@ log = logging.getLogger(__name__)
 
 MAX_VIEWERS = 20
 QUEUE_SIZE = 256
-SNAPSHOT_EVENTS = 50
+# 20, not 50: each snapshot event counts toward the daily message cap, so 50 allowed at most
+# 600 page views a day and 20 allows about 1,500 (ADR-016 D7, step 8b review change 1).
+SNAPSHOT_EVENTS = 20
 REFRESH_S = 30.0
 ACTIVE_TTL_S = 90
 COUNTER_TTL_S = 48 * 3600
