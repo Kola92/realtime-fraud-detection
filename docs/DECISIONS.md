@@ -1509,6 +1509,12 @@ must not let Redis traffic grow with the number of viewers, and must never touch
   UTC day counted after compression (ADR-015's budget table). Middleware order, innermost
   first: gzip, the budget, then CORS, so a 429 still carries the CORS header. Per-IP limits
   behind Render's proxy depend on `X-Forwarded-For` and wait until the demo is actually abused.
+- **D11. The demo's pass number** (step 8a commit 4b, Chat 2's addendum review, 3B). At the end
+  of the timeline the demo starts again from day 14, so simulated time jumps back about seven
+  weeks and the same `txn_id`s come round again. The producer puts `pass` on every txn.raw
+  entry, the scorer copies it to the txn.scored entry, and the reader clears both windows when
+  it changes. `/api/v1/stats` reports `pass` and `simulated_time: true`, and every WebSocket
+  message carries `pass`, so the dashboard can show "replay 2" and never mixes two passes.
 - **D9. Tests use a real server:** uvicorn started in a thread on a free port, `urllib.request`
   for REST and `websockets.sync.client` for the socket. No `httpx`, so no new dependency on the
   laptop. Slow-viewer tests use a fake sender, since a real local socket buffers thousands of
@@ -1524,3 +1530,36 @@ viewers. Starting the reader at `$` after the backfill can lose the entries in b
 `await` between the snapshot and registering the queue can lose an event. A reader that waits
 on a viewer lets one stuck browser stall every other viewer. Importing `fraudsvc.evaluation`
 into the API puts the truth module on the serving path.
+
+### ADR-014 Amendment 5: the demo's seeding, the one exception to one writer (24 Dec 2026)
+
+**Problem solved:** the hosted demo publishes from day 14 of its timeline (Chat 2, addendum
+2A), so the 300 accounts need days 0 to 13 of history before the first visitor arrives, and
+again at every loop. Writing that history through the scorer's step would take about 98,000
+commands, half an hour at the tier's 100 ops/sec.
+
+**Decision:**
+- Seeding replays the warm-up events through `RedisStateStore`'s own code against an
+  in-memory stand-in (`demo/memory_redis.py`), then writes only each account's final keys:
+  about 2,600 commands for 300 accounts. A test checks the keys are byte for byte what
+  `record()` writes.
+- **It is the one writer of account state besides the scorer's step,** and it runs in the
+  scorer's own thread: after the lease is acquired, before the scorer's loop polls, and at the
+  loop after a backlog of 0. Every batch is fenced (WATCH the lease, check the token, MULTI,
+  EXEC), and the lease is renewed inline between batches, never from another thread.
+- **Paced to at most 60 commands in any one-second window** (D5), with batches of at most 60
+  commands (Chat 2, 3A). A burst is not free because it is pipelined: every command counts
+  against the 100 ops/sec. 300 accounts seed in about 45 s; measured 43.2 s in the sandbox.
+- The cursor is set last, so a crash before it leaves no cursor and the next start seeds
+  again. Seeding first clears `acct:*`, `dedupe:*` and `fail:*` under the prefix with `SCAN`,
+  never `KEYS`, paced the same way. The dedupe marks matter because the next pass reuses
+  every `txn_id`.
+
+**Traded away:** a second code path writes account state, though it runs the same `_stage`
+code and is held to byte-for-byte parity. The first start and every loop take about 45 s with
+nothing published.
+
+**What breaks if changed:** seeding outside the lease, or while the scorer polls, gives two
+writers. Unpaced seeding sends about 2,600 commands in a burst against a 100 ops/sec tier.
+Setting the cursor before the state lets a crash leave a cursor over missing accounts. Keeping
+the dedupe marks at the loop drops the whole next pass as duplicates.

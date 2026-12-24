@@ -14,7 +14,7 @@
 """
 
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 
 import redis
 
@@ -103,8 +103,20 @@ class Publisher:
             waited += self._poll_s
 
     def publish(
-        self, event: TransactionEvent, truth: TruthRecord | None, timeout_s: float = 60.0
+        self,
+        event: TransactionEvent,
+        truth: TruthRecord | None,
+        timeout_s: float = 60.0,
+        *,
+        extra_fields: Mapping[str, str] | None = None,
+        also: Callable[[redis.client.Pipeline], None] | None = None,
     ) -> None:
+        """Publish one event, and its truth record if it has one, in one MULTI/EXEC.
+
+        `extra_fields` go on the txn.raw entry next to the payload (the demo's pass number);
+        `also` queues more commands into the same transaction (the demo's cursor and daily
+        count), so they can't drift from what was published.
+        """
         if self._room <= 0:
             self.wait_for_room(timeout_s)
         with self._r.pipeline(transaction=True) as pipe:
@@ -113,6 +125,11 @@ class Publisher:
                 pipe.hset(key, mapping=truth_fields(truth))
                 if self._truth_ttl_s is not None:
                     pipe.expire(key, self._truth_ttl_s)
-            pipe.xadd(self._names.raw, encode_event(event), maxlen=MAXLEN_RAW, approximate=True)
+            fields = encode_event(event)
+            if extra_fields:
+                fields.update(extra_fields)
+            pipe.xadd(self._names.raw, fields, maxlen=MAXLEN_RAW, approximate=True)
+            if also is not None:
+                also(pipe)
             pipe.execute()
         self._room -= 1

@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fraudsvc.core.models import (
     Channel,
@@ -24,6 +24,7 @@ class Ready(BaseModel):
     redis: bool
     group: bool
     reader: bool
+    scorer: bool | None = None  # the demo process only: does its scorer hold the lease?
 
 
 class SlimEvent(BaseModel):
@@ -70,6 +71,8 @@ class Stats(BaseModel):
     invalid_scored: int
     scored_gaps: int
     demo_limit_reached: bool
+    simulated_time: bool = True  # event times are the generator's, January 2026 onwards
+    pass_number: int | None = Field(default=None, serialization_alias="pass")
 
 
 class MetricsRow(BaseModel):

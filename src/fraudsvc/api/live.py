@@ -140,11 +140,11 @@ class Hub:
             viewer.close_code = CLOSE_LIMIT
         viewer.kicked.set()
 
-    def broadcast(self, entry_id: str, event: ScoredEvent) -> None:
+    def broadcast(self, entry_id: str, event: ScoredEvent, pass_number: int | None = None) -> None:
         """Called by the reader for every validated event. Synchronous: it can't wait."""
         if not self.viewers:
             return
-        message = json.dumps({"type": "event", **slim_json(entry_id, event)})
+        message = json.dumps({"type": "event", "pass": pass_number, **slim_json(entry_id, event)})
         for viewer in list(self.viewers):
             try:
                 viewer.queue.put_nowait(message)
