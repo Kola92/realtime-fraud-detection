@@ -869,3 +869,42 @@ hang, so the reader only drops it and the viewer's own task closes it with a tim
 **Laptop:** one new unmarked test file, `tests/test_api_imports.py` (4 tests): fastapi, uvicorn
 and `websockets.sync.client` import, and `requirements.lock` has no httpx. A pass on the laptop
 shows its venv already has what the API tests need.
+
+## Entry 26: Settings and the entry points (step 8a, commit 2)
+
+Every process now starts from one `Settings`, read from the environment in
+`core/settings.py`, and opens Redis only through `redis_client()` or `async_redis_client()`,
+which set `max_connections` from one table: api 3, scorer 2, producer 2. Together that is 7,
+under ADR-014 D5's ceiling of 10, and a test holds the sum there.
+
+**What `Settings` refuses:** any `FRAUDSVC_*` variable it doesn't know (so a misspelt
+`FRAUDSVC_RATE_PER_SEC` stops the process instead of silently running at the default), with
+one named exception, `FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS`, which the test suite reads; a missing
+`REDIS_URL`; a Redis that isn't on this machine unless `FRAUDSVC_ALLOW_REMOTE_REDIS=1`; a rate
+outside 0 to 2 a second (the provisional maximum until commit 5); a wildcard or malformed
+origin; a bad `PORT`. Render passes `PORT`; the host defaults to `127.0.0.1` and is set to
+`0.0.0.0` with `FRAUDSVC_HOST` on the host.
+
+**Entry points:** `python -m fraudsvc.api` (uvicorn, with the WebSocket ping and size limits
+from ADR-016 D7 set on the server), `python -m fraudsvc.scorer` (loads the model through
+`load_model`, takes the lease, polls until SIGTERM, releases the lease) and
+`python -m fraudsvc.producer` (writes the profiles, publishes the seeded traffic at the set
+rate). Every `__main__.py` is guarded, and a test imports all three in a fresh interpreter with
+no `REDIS_URL`: an unguarded one would exit with status 2 during the import. The producer
+refuses to start on a stream that already has entries, because replaying a seed gives
+duplicates or out-of-order events (Chat 2 measured both); restarts belong to the demo timeline
+in commit 4. `fraudsvc.demo`, the one-process demo, also moves to commit 4.
+
+The producer keeps a fixed schedule but never bursts after a stall: once behind, the schedule
+restarts from now.
+
+**Sandbox run of all three processes** (prefix `smoke8a:`, 20 accounts, 10 days, 2 a second,
+SIGTERM after a few seconds): 24 published, 24 scored, 0 dead letters, lease released, `/health`
+200 and `/openapi.json` served; the producer started again on the same prefix refused with
+status 2.
+
+**Mutants, each caught:** `max_connections` dropped from one pool; unknown variables let
+through; an unguarded `scorer/__main__.py`; the producer catching up in a burst after a stall.
+
+**Laptop:** two new test files. `test_settings.py` runs there in full; `test_runners.py` runs
+there except its two Redis tests.
