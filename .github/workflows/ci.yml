@@ -155,6 +155,10 @@ jobs:
         run: npm ci
       # Event fields come from the API; Angular's escaping is the only guarantee, so nothing
       # may bypass it (step 8b review, change 4).
+      # Formatting is checked, as ruff's format check does for Python (8b-4 review, item 4).
+      # Prettier is pinned in package.json; sample-data.ts is generated and ignored.
+      - name: Formatting
+        run: npx prettier --check src scripts api
       - name: No raw HTML
         run: scripts/check-no-raw-html.sh
       # Text 4.5:1 and chart marks 3:1 in both themes (8b-3 review, item 2).

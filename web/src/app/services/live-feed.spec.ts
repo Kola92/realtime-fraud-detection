@@ -120,7 +120,10 @@ function setup(platform = 'browser') {
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: platform },
-      { provide: SOCKET_FACTORY, useValue: (url: string) => sockets[sockets.push(new FakeSocket(url)) - 1] },
+      {
+        provide: SOCKET_FACTORY,
+        useValue: (url: string) => sockets[sockets.push(new FakeSocket(url)) - 1],
+      },
       { provide: FEED_CLOCK, useValue: clock },
       { provide: PAGE_VISIBILITY, useValue: visibility },
     ],
