@@ -50,11 +50,12 @@ def roles_for(names, model, timeline, **extra):
     url = os.environ["REDIS_URL"]
     options = {
         "rate_per_s": 1000.0,
-        "daily_event_cap": 10_000,
+        "daily_event_cap": 5_000,
         "scorer_config": FAST,
         "seed_pacer": lambda: Pacer(per_s=1_000_000, sleep=lambda _s: None),
         "lease_retry_s": 0.05,
         "idle_poll_s": 0.02,
+        "active_check_s": 0.02,
         **extra,
     }
     return DemoRoles(
@@ -121,8 +122,9 @@ def test_a_crash_right_after_a_publish_republishes_nothing(redis_client, names, 
     total = len(timeline.live)
     wait_for(lambda: len(txn_ids(redis_client, names.scored)) >= total, timeout=30)
     second.stop()
-    raw = txn_ids(redis_client, names.raw)
+    raw, scored = txn_ids(redis_client, names.raw), txn_ids(redis_client, names.scored)
     assert len(raw) == len(set(raw)) == total
+    assert Counter(scored) == Counter(str(e.txn_id) for e, _ in timeline.live), "scored once"
     assert redis_client.xlen(names.dead) == 0
 
 

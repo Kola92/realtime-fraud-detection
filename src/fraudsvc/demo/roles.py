@@ -27,7 +27,8 @@ from fraudsvc.scorer.model import LiveModel
 log = logging.getLogger(__name__)
 
 LEASE_RETRY_S = 2.0
-IDLE_POLL_S = 1.0
+IDLE_POLL_S = 5.0  # how often the producer checks demo:active and the cap while it can't publish
+ACTIVE_CHECK_S = 5.0  # how often it checks demo:active while publishing
 JOIN_TIMEOUT_S = 15.0
 
 
@@ -63,6 +64,7 @@ class DemoRoles:
         seed_pacer: Callable[[], Pacer] = Pacer,
         lease_retry_s: float = LEASE_RETRY_S,
         idle_poll_s: float = IDLE_POLL_S,
+        active_check_s: float = ACTIVE_CHECK_S,
         after_publish: Callable[[int], None] | None = None,
     ) -> None:
         self._sc = scorer_client
@@ -75,6 +77,7 @@ class DemoRoles:
         self._seed_pacer = seed_pacer
         self._lease_retry_s = lease_retry_s
         self._idle_s = idle_poll_s
+        self._active_check_s = active_check_s
         self._after_publish = after_publish
         self.scorer = Scorer(
             scorer_client, RedisStateStore(scorer_client, names.prefix), model, names, scorer_config
@@ -183,14 +186,17 @@ class DemoRoles:
             pass_number = int(self._pc.get(names.demo_pass) or 1)
             day, published_today = "", 0
             next_at = time.monotonic()
+            active_until = 0.0  # demo:active was seen until this time; checked every 5 s
             while not self.stop_producer.is_set() and self.seeded.is_set():
                 if cursor >= len(live):
                     self._finish_pass()
                     break
-                if not self._pc.exists(names.demo_active):
-                    self.stop_producer.wait(self._idle_s)
-                    next_at = time.monotonic()
-                    continue
+                if time.monotonic() >= active_until:
+                    if not self._pc.exists(names.demo_active):
+                        self.stop_producer.wait(self._idle_s)
+                        next_at = time.monotonic()
+                        continue
+                    active_until = time.monotonic() + self._active_check_s
                 if self._today() != day:
                     day = self._today()
                     published_today = int(self._pc.get(names.demo_published(day)) or 0)

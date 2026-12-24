@@ -26,6 +26,7 @@ READ_COUNT = 100
 BACKOFF_S = (0.5, 1.0, 2.0, 5.0)
 STALL_S = 5.0  # a read that returns this much later than its block time counts as a stall
 START_ID = "0-0"
+DEFAULT_PASS = 1
 
 
 def parse_id(entry_id: bytes | str) -> tuple[int, int]:
@@ -57,8 +58,10 @@ class ScoredReader:
         self.invalid_scored = 0
         self.scored_gaps = 0
         self.healthy = False
-        self.listeners: list[Callable[[str, ScoredEvent, int | None], None]] = []
-        self.pass_number: int | None = None  # the demo's pass through its timeline (Chat 2, 3B)
+        self.listeners: list[Callable[[str, ScoredEvent, int], None]] = []
+        # The demo's pass through its timeline (Chat 2, 3B). An entry without a `pass` field
+        # (the plain producer, or entries written before the field existed) counts as pass 1.
+        self.pass_number = DEFAULT_PASS
 
     # ------------------------------------------------------------------ reading
 
@@ -69,16 +72,15 @@ class ScoredReader:
         try:
             event = ScoredEvent.model_validate_json(raw or b"")
             marker = fields.get(b"pass", fields.get("pass"))
-            pass_number = None if marker is None else int(marker)
+            pass_number = DEFAULT_PASS if marker is None else int(marker)
         except (ValidationError, ValueError):
             self.invalid_scored += 1
             log.warning("invalid txn.scored entry %s skipped", entry)
             return
-        if pass_number is not None and pass_number != self.pass_number:
+        if pass_number != self.pass_number:
             # A new pass replays the same accounts from day 14: simulated time jumps back and
             # txn_ids repeat, so the windows start again rather than mix two passes.
-            if self.pass_number is not None:
-                log.info("pass %s begins; clearing the windows", pass_number)
+            log.info("pass %s begins; clearing the windows", pass_number)
             self.events.clear()
             self.alerts.clear()
             self.pass_number = pass_number

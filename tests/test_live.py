@@ -30,6 +30,7 @@ from fraudsvc.api.live import (
     Viewer,
     send_loop,
 )
+from fraudsvc.core.settings import DAILY_MESSAGE_CAP
 from fraudsvc.core.streams import StreamNames, ensure_group
 
 NAMES = StreamNames("unit:")
@@ -257,8 +258,8 @@ def test_snapshot_then_live_with_stream_ids(redis_client, stream, tmp_path):
             entry = add(redis_client, stream, scored(40, flagged=True))
             live = receive(ws)
     assert snapshot["type"] == "snapshot" and len(snapshot["events"]) == 40
-    assert live == {"type": "event", "pass": None, "id": entry, "event": live["event"]}
-    assert snapshot["pass"] is None  # no pass marker outside the demo
+    assert live == {"type": "event", "pass": 1, "id": entry, "event": live["event"]}
+    assert snapshot["pass"] == 1  # entries without a pass field count as pass 1
     assert uuid.UUID(live["event"]["txn_id"]).int - 1 == 40
     assert "features" not in live["event"]
 
@@ -338,7 +339,7 @@ def test_message_counts_are_flushed_and_read_back(redis_client, stream, tmp_path
     ):
         receive(ws)
         wait_for(lambda: int(redis_client.get(stream.demo_messages(today.day)) or 0) == 40)
-    redis_client.set(stream.demo_messages(today.day), 49_990)
+    redis_client.set(stream.demo_messages(today.day), DAILY_MESSAGE_CAP - 10)
     with (
         server(stream, tmp_path, today=today) as srv,
         connect(srv.ws + "/ws/events", origin=ORIGIN) as ws,
