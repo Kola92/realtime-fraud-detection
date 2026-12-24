@@ -1643,3 +1643,102 @@ workspace for the rest of the month.
 The idle cost (1.13 to 1.17 commands a second across runs), the per-event cost (31.24
 commands) and the maximum rate (1.84, capped at 1.5) are unchanged. Scoring time varies between runs in the sandbox, from 11.7 to
 20.5 ms, so CPU allows about 5 to 9 events a second at 0.1 CPU: still well over 1.5.
+
+## ADR-017: The Angular SSR dashboard on Vercel
+
+**Status:** Proposed, 24 Dec 2026, with step 8b-4. It records what steps 8b-1 to 8b-4 decided
+and measured, and becomes Accepted with Chat 2's review of 8b-4. The production URL stays behind
+Vercel's login until step 8c.
+
+**Problem solved:** ADR-004 picked Angular with SSR and ADR-015 D4 put it on Vercel Hobby. The
+plan left open how the server render talks to a free API that sleeps, how long Vercel's CDN may
+keep a page, how the live socket behaves when it can't connect, how a forgotten tab is stopped
+from spending the day's caps, and which headers protect a page that shows text from the API.
+
+**Decision:**
+
+- **D1. Server render fetches two things, quickly** (decision A, ADR-015 D4 note). The server asks
+  only for `/api/v1/stats` and `/api/v1/model`, with a 1.5 s timeout, and hands both to the
+  browser through Angular's HTTP transfer cache. Alerts are fetched in the browser only (50), and
+  the socket opens in the browser only.
+- **D2. Cache times on Vercel's CDN.**
+
+  | Page | `Cache-Control` |
+  |---|---|
+  | Normal render | `public, s-maxage=300, stale-while-revalidate=600` |
+  | Degraded render: the server's stats or model fetch timed out, or got a 429 or 5xx | `public, s-maxage=30` |
+  | Hashed JS and CSS (`main-`, `chunk-`, `polyfills-`, `styles-` plus 8 characters) | `public, max-age=31536000, immutable` |
+
+  The normal value comes from the server route config; the dashboard lowers it through Angular's
+  `RESPONSE_INIT` when a server fetch didn't return data. A "waking" or "paused until 00:00 UTC"
+  page is then never served to everyone for 15 minutes, or past midnight.
+- **D3. Security headers** on every rendered page, set in `server.ts`:
+  - `Content-Security-Policy`: `default-src 'self'`; `script-src 'self'` plus the SHA-256 hash of
+    each inline script in that render; `style-src 'self' 'unsafe-inline'` (Angular's component
+    styles are inline); `img-src 'self' data:`; `connect-src 'self'` plus the API's http(s) and
+    ws(s) origins, from `FRAUDSVC_API_URL`; `frame-ancestors 'none'`; `base-uri 'self'`;
+    `form-action 'self'`; `object-src 'none'`.
+  - `X-Content-Type-Options: nosniff` (also on the hashed files) and `Referrer-Policy:
+    strict-origin-when-cross-origin`.
+  - No `X-Powered-By`, and no runtime version on the page (spike review, item 4).
+  - Hashes, not a nonce: a nonce would be cached by the CDN with the page and reused for 15
+    minutes, which defeats it. Angular's `autoCsp` was tried first; Angular 22.3 refuses it with
+    SSR ("Cannot set both SSR and auto-CSP at the same time"), so `server.ts` hashes the scripts
+    itself. The transfer-state block is `type="application/json"`, which isn't run, so it needs no
+    hash.
+- **D4. Proxy headers.** Angular trusts only `x-forwarded-proto` and `x-forwarded-host`, which
+  Vercel's edge sets. `allowedHosts` is `localhost` and `*.vercel.app` until step 8c narrows it to
+  the project's own host.
+- **D5. How the socket closes** (correcting the 8b plan's table, 2.4):
+
+  | What happens | What the page says | Reconnects? |
+  |---|---|---|
+  | `{"type":"limit"}` | demo limit reached, starts again at 00:00 UTC | Never |
+  | Close 1013 (20 viewers) | the demo is full, with Try again | Only when pressed |
+  | Drop, no answer, or a refused origin (403) | the waking line | Backoff 1, 2, 4, 8, 16, 30 s for up to 2 minutes, then Try again |
+
+  The browser's WebSocket API doesn't expose the handshake's status, so a 403 looks like a
+  sleeping server. Nine handshakes over 2 minutes from one tab is harmless, and the server still
+  enforces and tests the 403.
+- **D6. Hidden tabs.** After 60 s hidden (Page Visibility API), the page closes the socket
+  normally (1000) and says "Paused while this tab is in the background". Visible again, it
+  reconnects, except after `limit`.
+  - *Problem solved:* a tab left open in the background kept Render awake, spending free hours
+    shared with MedTrack, and spent the 5,000-event and 30,000-message caps on nobody.
+  - *Traded away:* someone watching the feed in a second window that isn't focused but is visible
+    keeps it; someone who switches tabs for over a minute sees one reconnect and a fresh snapshot.
+  - *What breaks if changed:* without it, one forgotten tab can use most of a day's demo for
+    everyone else before `limit` stops it.
+- **D7. Node is pinned to 22.x:** `engines` `>=22.22.3 <23`, `.nvmrc` `22`, the Vercel project's
+  Node 22.x, and CI's `check-node.mjs`. Angular 22.3 needs 22.22.3 or later on the 22 line.
+- **D8. Builds only when `web/` changed.** Vercel's ignored build step is
+  `[ -n "$VERCEL_GIT_PREVIOUS_SHA" ] && git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" HEAD -- .`.
+  It fails safe: a missing previous SHA, or a shallow clone where `git diff` can't find it, exits
+  non-zero, which means "build". Seen both ways: `88383ab` changed `web/` and built
+  (`dpl_8QhfDZP3RdUsmzsh7gPJJqSvkXeT`); `1d1749c` didn't and was skipped
+  (`dpl_EeU3fZYyyrZdVfSdz1zCb2CdgJFf`).
+- **D9. Measured in the 8b-1 spike** (function in `fra1`, near the Render API):
+
+  | Measure | Value |
+  |---|---|
+  | CPU per render | 210 ms cold, 320 ms prewarmed, 56 ms hot |
+  | Renders the shared 4 CPU-hours allow, at 320 ms | about 45,000 a month |
+  | Renders the CDN allows through, per region | about 288 a day at most (one per 5 minutes) |
+  | Peak memory | 199 MB |
+  | Build | 19 s |
+
+  The 4 CPU-hours are shared with Kola's other Vercel projects; the CDN cache keeps real use far
+  below the limit.
+
+**Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
+which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else
+changes; the page itself works.
+
+**Traded away:** `'unsafe-inline'` for styles, since Angular inlines component CSS; the hashes are
+recomputed on every render (about 0.02 ms for the 8 KB page in the sandbox, against 56 to 320 ms
+for the render); and degraded pages render up to ten times as often while the API is asleep.
+
+**What breaks if changed:** a nonce-based CSP breaks on CDN-cached pages; dropping the 30 s rule
+serves a stale "waking" page for 15 minutes after the API wakes; trusting all proxy headers lets a
+request choose the host Angular builds URLs from; adding a third-party script or API origin needs
+the CSP changed, or the browser blocks it. `web/scripts/ssr-smoke.mjs` in CI checks D1 to D4.

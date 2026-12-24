@@ -1318,3 +1318,35 @@ first survived, which is how a test for it was added.
 - A server render took 0.2 s and carried the stats and the model card in the HTML.
 - With an unreachable API, the page rendered with the waking line and empty tiles.
 - A WebSocket viewer got a 20-event snapshot, then live events.
+
+## Entry 37: Server render hardening, and ADR-017 (step 8b, commit 8b-4)
+
+**Degraded pages are cached for 30 s.** The 8b-3 preview showed the problem: a page rendered
+while the API slept was cached `public, s-maxage=300, stale-while-revalidate=600`, so the waking
+line could be served to everyone for 15 minutes after the API woke. Now the server route sets the
+normal value, and the dashboard lowers it to `public, s-maxage=30` through Angular's
+`RESPONSE_INIT` when the server's stats or model fetch didn't return data (timeout, 429 or 5xx).
+
+**Security headers** (Chat 2's change 4), added in `server.ts` to every rendered page: a CSP with
+script hashes, `frame-ancestors 'none'` and `connect-src` limited to the site and the API's
+origins; `nosniff`; `strict-origin-when-cross-origin`; and no `X-Powered-By`.
+- Angular's `autoCsp` was the first try. Angular 22.3 refuses it with SSR ("Cannot set both SSR
+  and auto-CSP at the same time").
+- A nonce would be cached with the page by the CDN, so `server.ts` hashes each inline script in
+  the render instead. That costs about 0.02 ms a page.
+
+**Also:** proxy headers trusted are only `x-forwarded-proto` and `x-forwarded-host`; hashed JS
+and CSS get a one-year `immutable` cache in `vercel.json`.
+
+**Tests:**
+- Three new Vitest tests for the cache time (46 in all). Narrowing the rule to "failed" only
+  fails two of them.
+- `web/scripts/ssr-smoke.mjs`, a new CI step: it starts a fake API and the built server, and
+  checks 20 things across a healthy API, a 429, a 2.5 s timeout and the About page, including the
+  cache header, every security header, that every inline script matches a hash in the CSP, that
+  the timed-out render still returns within 2.4 s, and that the server never fetched alerts or
+  opened a WebSocket.
+
+**ADR-017** records the dashboard's decisions: the server fetch, the cache table, the headers, the
+corrected socket table (a 403 backs off like a drop), hidden tabs, the Node pin, the ignored build
+step, and the spike's measurements.

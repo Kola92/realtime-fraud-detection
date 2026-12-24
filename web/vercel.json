@@ -4,11 +4,29 @@
   "buildCommand": "node -v && npm run build",
   "outputDirectory": "dist/web/browser",
   "functions": {
-    "api/index.mjs": { "includeFiles": "dist/web/**" }
+    "api/index.mjs": {
+      "includeFiles": "dist/web/**"
+    }
   },
   "routes": [
-    { "src": "/", "dest": "/api" },
-    { "handle": "filesystem" },
-    { "src": "/(.*)", "dest": "/api" }
+    {
+      "src": "/((?:main|chunk|polyfills|styles)-[A-Z0-9]{8}\\.(?:js|css))",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "/",
+      "dest": "/api"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/api"
+    }
   ]
 }
