@@ -11,7 +11,7 @@ from fraudsvc.core.features import (
 )
 from fraudsvc.core.geo import FOREIGN_CITIES, City
 from fraudsvc.core.models import AccountProfile, Channel, Currency, Geo, TransactionEvent
-from fraudsvc.core.state import InMemoryStateStore, UnknownAccountError
+from fraudsvc.core.state import InMemoryStateStore, OutOfOrderEventError, UnknownAccountError
 
 T0 = datetime(2026, 3, 2, 10, 0, tzinfo=UTC)  # 11:00 in Lagos
 IDX = {name: i for i, name in enumerate(FEATURE_NAMES)}
@@ -254,3 +254,21 @@ def test_same_sequence_gives_identical_vectors():
         return [x.process(ev(minutes=i * 7, amount=200_000 + 13_000 * i)) for i in range(30)]
 
     assert run() == run()
+
+
+def test_an_older_event_is_rejected_before_the_features_and_changes_nothing():
+    """The same order check as the stream scorer, before compute_features: an older event raises
+    OutOfOrderEventError, not the maths error the features would hit, and leaves the state as it
+    was. An event at an equal timestamp is still accepted (ADR-006)."""
+    store = InMemoryStateStore()
+    store.put_profile(profile())
+    x = FeatureExtractor(store)
+    x.process(ev(minutes=10))
+    before = store.load("acc_000001")
+
+    with pytest.raises(OutOfOrderEventError):
+        x.process(ev(minutes=5))
+
+    assert store.load("acc_000001") == before
+    x.process(ev(minutes=10))
+    assert store.load("acc_000001").n == before.n + 1

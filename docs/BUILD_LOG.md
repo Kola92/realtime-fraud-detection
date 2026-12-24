@@ -810,3 +810,28 @@ stopped, a 50 x 60 run hit the 5,000-entry backlog limit and timed out,
 as designed. The script lifts the limit only because it publishes
 everything before scoring starts.
 
+## Entry 24: The order check on the in-memory path too (Chat 2, commits 3 to 5 review)
+
+Chat 2 passed commits 3 to 5 and asked for one fix. The scorer checks
+event order before the features (Entry 21), but the in-memory
+`FeatureExtractor.process` still ran `load`, then `compute_features`,
+then `record`, so an older event failed inside the features with a
+`ValueError` instead of `OutOfOrderEventError`. Both paths now call
+`require_in_order()` in `core/state.py`, after `load()` and before the
+features.
+
+The new test runs on the laptop too: an older event raises
+`OutOfOrderEventError` and leaves the state unchanged, and an event at
+an equal timestamp is still accepted. Mutant: the check moved after
+`compute_features`; the test fails with the maths error.
+
+**No step 6 number can move.** The evaluation harness never sends an
+out-of-order event (each account's events are generated in time order),
+so the new check never fires there, and the parity tests still pass.
+
+Also from the review: ADR-014 Amendment 3 now carries the three
+questions for retrying in place; Amendment 4 writes MiB and says how it
+reads Redis Cloud's "30 MB"; and the 2-a-second demo maximum is
+provisional until step 8a measures the API's command rate, with 1 a
+second the default.
+

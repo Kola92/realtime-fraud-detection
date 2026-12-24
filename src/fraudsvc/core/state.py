@@ -69,6 +69,16 @@ class AccountState:
     last: LastSeen | None = None
 
 
+def require_in_order(event: TransactionEvent, state: AccountState) -> None:
+    """Raise OutOfOrderEventError if event is older than the account's last event.
+
+    Called after load() and before the features, on both paths: the feature function assumes
+    time only moves forward, and an older event would otherwise fail inside it with a maths
+    error instead of this error. An equal timestamp is in order (ADR-006)."""
+    if state.last is not None and to_ms(event.occurred_at) < state.last.ts_ms:
+        raise OutOfOrderEventError(f"{event.account_id}: event time moved backwards")
+
+
 class StateStore(Protocol):
     def put_profile(self, profile: AccountProfile) -> None: ...
 

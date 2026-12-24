@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from fraudsvc.core.fx import FX_VERSION, to_ngn_minor
 from fraudsvc.core.geo import haversine_km
 from fraudsvc.core.models import AccountProfile, Channel, TransactionEvent
-from fraudsvc.core.state import AccountState, StateStore, to_ms
+from fraudsvc.core.state import AccountState, StateStore, require_in_order, to_ms
 
 FEATURE_NAMES: tuple[str, ...] = (
     "log_amount",
@@ -115,7 +115,8 @@ def compute_features(
 
 
 class FeatureExtractor:
-    """Reads prior state, computes features, then records the event. In that order, always."""
+    """Reads prior state, checks event order, computes features, then records the event. In that
+    order, always."""
 
     def __init__(self, store: StateStore) -> None:
         self._store = store
@@ -123,6 +124,7 @@ class FeatureExtractor:
     def process(self, event: TransactionEvent) -> FeatureVector:
         profile = self._store.get_profile(event.account_id)
         state = self._store.load(event.account_id)
+        require_in_order(event, state)
         features = compute_features(event, profile, state)
         self._store.record(event, to_ngn_minor(event.amount_minor, event.currency))
         return features
