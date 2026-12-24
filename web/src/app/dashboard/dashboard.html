@@ -1,0 +1,133 @@
+<header class="top">
+  <div>
+    <h1>Real-time fraud detection</h1>
+    <p class="sub">A live demo on simulated traffic: every event is scored by rules and an
+      Isolation Forest as it arrives.</p>
+  </div>
+  <div class="clock" aria-label="Simulated time">
+    <span class="label">Simulated time</span>
+    <span class="value">{{ simulatedClock() ?? 'waiting for events' }}</span>
+    @if (replay() > 1) {
+      <span class="badge">Replay {{ replay() }}</span>
+    }
+  </div>
+</header>
+
+@if (notice(); as n) {
+  <p class="notice" role="status">
+    {{ n.text }}
+    @if (n.retry) {
+      <button type="button" (click)="retry()">Try again</button>
+    }
+  </p>
+}
+
+<section class="tiles" aria-label="Summary">
+  <div class="tile">
+    <span class="label">Events in the window</span>
+    <span class="value">{{ statsValue()?.window_events ?? '…' }}</span>
+  </div>
+  <div class="tile">
+    <span class="label">Flagged</span>
+    <span class="value">{{ statsValue()?.flagged ?? '…' }}</span>
+  </div>
+  <div class="tile">
+    <span class="label">Flag rate</span>
+    <span class="value">{{ statsValue() ? percent(statsValue()!.flag_rate, 2) : '…' }}</span>
+  </div>
+  <div class="tile">
+    <span class="label">Scoring time, last {{ latency().n }} events</span>
+    <span class="value">
+      @if (latency().p50 !== null) {
+        p50 {{ latency().p50!.toFixed(1) }} ms · p99 {{ latency().p99!.toFixed(1) }} ms
+      } @else { … }
+    </span>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="chart-h">
+  <h2 id="chart-h">Anomaly scores</h2>
+  <app-score-chart [events]="feed.events()" [threshold]="threshold()" />
+</section>
+
+<div class="columns">
+  <section class="panel" aria-labelledby="feed-h">
+    <h2 id="feed-h">Live feed</h2>
+    @if (feed.events().length === 0) {
+      <p class="empty">No events yet.</p>
+    } @else {
+      <table>
+        <thead>
+          <tr><th scope="col">Time</th><th scope="col">Amount</th><th scope="col">Channel</th>
+            <th scope="col">Category</th><th scope="col">Score</th><th scope="col">Flag</th></tr>
+        </thead>
+        <tbody>
+          @for (item of feed.events(); track item.id) {
+            <tr [class.flagged]="isFlagged(item.event)">
+              <td>{{ utcTime(item.event.occurred_at) }}</td>
+              <td class="num">{{ money(item.event.amount_minor, item.event.currency) }}</td>
+              <td>{{ item.event.channel }}</td>
+              <td>{{ item.event.merchant_category }}</td>
+              <td class="num">{{ item.event.anomaly_score.toFixed(3) }}</td>
+              <td>{{ item.event.flagged ? 'Flagged' : '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  </section>
+
+  <section class="panel" aria-labelledby="alerts-h">
+    <h2 id="alerts-h">Alerts</h2>
+    @if (alerts().length === 0) {
+      <p class="empty">No alerts yet.</p>
+    } @else {
+      <ul class="alerts">
+        @for (a of alerts(); track a.txn_id) {
+          <li>
+            <span class="when">{{ utcTime(a.occurred_at) }}</span>
+            <span class="amount">{{ money(a.amount_minor, a.currency) }}</span>
+            <span class="where">{{ a.channel }}, {{ a.geo.city }}</span>
+            <span class="why">{{ reasons(a) }}</span>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="model-h">
+  <h2 id="model-h">The model</h2>
+  @if (modelValue(); as m) {
+    <p>Version {{ m.version }}, {{ m.n_estimators }} trees, threshold {{ m.threshold.toFixed(3) }}.
+      Trained on simulated data from {{ m.train_start }}; tested {{ m.test_start }} to
+      {{ m.test_end }}.</p>
+    @if (m.offline_metrics; as om) {
+      <table>
+        <caption>Offline results on the test split ({{ om.test_events }} events, {{ percent(om.prevalence, 2) }} fraud)</caption>
+        <thead>
+          <tr><th scope="col">Signal</th><th scope="col">Alert rate</th>
+            <th scope="col">Precision</th><th scope="col">Recall</th></tr>
+        </thead>
+        <tbody>
+          @for (row of om.rows; track row.signal) {
+            <tr>
+              <td>{{ row.signal }}</td>
+              <td class="num">{{ percent(row.alert_rate, 2) }}</td>
+              <td class="num">{{ percent(row.precision) }}</td>
+              <td class="num">{{ percent(row.recall) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      <p class="note">{{ om.note }}</p>
+    }
+  } @else {
+    <p class="empty">The model card loads with the demo server.</p>
+  }
+</section>
+
+<footer>
+  <p>Every account, merchant and transaction here is simulated. No real card or account data is
+    used, and no ground-truth labels are shown.</p>
+</footer>

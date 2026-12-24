@@ -1,0 +1,37 @@
+:host {
+  --muted: #9aa4b2;
+  --muted-text: #5b6573;
+  --alert: #c2410c;
+  --line: #e3e7ee;
+  display: block;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1a2230;
+}
+h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+.sub, .note, .empty, footer { color: var(--muted-text); }
+.top { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+.clock { display: flex; flex-direction: column; align-items: flex-end; gap: 0.2rem; }
+.label { font-size: 0.8rem; color: var(--muted-text); }
+.value { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.badge { background: #fff3e8; color: var(--alert); border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.8rem; }
+.notice { background: #f5f7fa; border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 1rem; }
+.notice button { margin-left: 0.75rem; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+.tile, .panel { border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1rem; }
+.tile { display: flex; flex-direction: column; gap: 0.3rem; }
+.panel { margin: 1rem 0; overflow-x: auto; }
+.columns { display: grid; grid-template-columns: 3fr 2fr; gap: 1rem; }
+@media (max-width: 800px) { .columns { grid-template-columns: 1fr; } }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr.flagged td { color: var(--alert); font-weight: 600; }
+caption { text-align: left; color: var(--muted-text); padding-bottom: 0.4rem; }
+.alerts { list-style: none; margin: 0; padding: 0; font-size: 0.9rem; }
+.alerts li { display: grid; grid-template-columns: 5rem 7rem 1fr; gap: 0.25rem 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.alerts .why { grid-column: 1 / -1; color: var(--alert); }
+footer { margin-top: 2rem; font-size: 0.85rem; }
