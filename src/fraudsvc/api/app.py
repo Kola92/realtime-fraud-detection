@@ -243,7 +243,7 @@ def create_app(
 
     @app.websocket("/ws/events")
     async def events(websocket: WebSocket) -> None:
-        """A snapshot of the newest 50 events, then every scored event live (ADR-016 D7)."""
+        """A snapshot of the newest 20 events, then every scored event live (ADR-016 D7)."""
         if websocket.headers.get("origin") not in settings.allowed_origins:
             await websocket.close(code=1008)  # before accept: the client sees HTTP 403
             return

@@ -1,0 +1,229 @@
+import { PLATFORM_ID } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import {
+  BACKOFF_S,
+  CLOSE_TRY_AGAIN,
+  FEED_CLOCK,
+  FEED_SIZE,
+  GIVE_UP_AFTER_MS,
+  HEARTBEAT_MS,
+  LiveFeed,
+  SOCKET_FACTORY,
+  SocketLike,
+} from './live-feed';
+import { FeedEvent, SlimEvent } from './models';
+
+class FakeSocket implements SocketLike {
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  sent: string[] = [];
+  closed = false;
+  constructor(readonly url: string) {}
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  // test helpers
+  openNow(): void {
+    this.onopen?.({});
+  }
+  receive(message: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(message) });
+  }
+  drop(code: number): void {
+    this.onclose?.({ code });
+  }
+}
+
+class FakeClock {
+  t = 0;
+  private next = 1;
+  timers = new Map<number, { at: number; fn: () => void; every?: number }>();
+  now = () => this.t;
+  setTimeout = (fn: () => void, ms: number) => this.add(fn, ms);
+  setInterval = (fn: () => void, ms: number) => this.add(fn, ms, ms);
+  clearTimeout = (h: unknown) => this.timers.delete(h as number);
+  clearInterval = (h: unknown) => this.timers.delete(h as number);
+  private add(fn: () => void, ms: number, every?: number): number {
+    const id = this.next++;
+    this.timers.set(id, { at: this.t + ms, fn, every });
+    return id;
+  }
+  advance(ms: number): void {
+    const end = this.t + ms;
+    for (;;) {
+      const due = [...this.timers.entries()]
+        .filter(([, timer]) => timer.at <= end)
+        .sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      const [id, timer] = due;
+      this.t = timer.at;
+      if (timer.every) timer.at += timer.every;
+      else this.timers.delete(id);
+      timer.fn();
+    }
+    this.t = end;
+  }
+  pendingDelays(): number[] {
+    return [...this.timers.values()].filter((t) => !t.every).map((t) => t.at - this.t);
+  }
+}
+
+function event(n: number): SlimEvent {
+  return {
+    txn_id: `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
+    occurred_at: new Date(Date.UTC(2026, 0, 15, 12, 0, n)).toISOString(),
+    scored_at: new Date(Date.UTC(2026, 0, 15, 12, 0, n)).toISOString(),
+    account_id: 'acc_000001',
+    amount_minor: 1000 + n,
+    currency: 'NGN',
+    merchant_id: 'm1',
+    merchant_category: 'grocery',
+    channel: 'card_present',
+    geo: { country: 'NG', city: 'Lagos', lat: 6.5, lon: 3.4 },
+    rule_hits: [],
+    anomaly_score: 0.4,
+    flagged: false,
+    flag_reasons: [],
+    score_latency_ms: 3,
+  };
+}
+
+function feedEvent(n: number): FeedEvent {
+  return { id: `${n}-0`, event: event(n) };
+}
+
+function setup(platform = 'browser') {
+  const sockets: FakeSocket[] = [];
+  const clock = new FakeClock();
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: PLATFORM_ID, useValue: platform },
+      { provide: SOCKET_FACTORY, useValue: (url: string) => sockets[sockets.push(new FakeSocket(url)) - 1] },
+      { provide: FEED_CLOCK, useValue: clock },
+    ],
+  });
+  const feed = TestBed.inject(LiveFeed);
+  return { feed, sockets, clock, last: () => sockets[sockets.length - 1] };
+}
+
+describe('LiveFeed', () => {
+  it('never opens a socket during a server render', () => {
+    const { feed, sockets } = setup('server');
+    feed.connect();
+    expect(sockets.length).toBe(0);
+    expect(feed.status()).toBe('idle');
+  });
+
+  it('shows the snapshot newest first, then puts live events on top', () => {
+    const { feed, last } = setup();
+    feed.connect();
+    expect(last().url).toBe('ws://localhost:8000/ws/events');
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [feedEvent(1), feedEvent(2)] });
+    expect(feed.status()).toBe('live');
+    last().receive({ type: 'event', pass: 1, ...feedEvent(3) });
+    expect(feed.events().map((e) => e.id)).toEqual(['3-0', '2-0', '1-0']);
+    expect(feed.simulatedTime()).toBe(event(3).occurred_at);
+  });
+
+  it(`keeps at most ${FEED_SIZE} events`, () => {
+    const { feed, last } = setup();
+    feed.connect();
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [] });
+    for (let n = 0; n < FEED_SIZE + 5; n++) {
+      last().receive({ type: 'event', pass: 1, ...feedEvent(n) });
+    }
+    expect(feed.events().length).toBe(FEED_SIZE);
+    expect(feed.events()[0].id).toBe(`${FEED_SIZE + 4}-0`);
+  });
+
+  it('clears on a new pass and drops late events from the older pass', () => {
+    const { feed, last } = setup();
+    feed.connect();
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [feedEvent(1)] });
+    last().receive({ type: 'event', pass: 2, ...feedEvent(100) });
+    last().receive({ type: 'event', pass: 1, ...feedEvent(2) });
+    expect(feed.pass()).toBe(2);
+    expect(feed.events().map((e) => e.id)).toEqual(['100-0']);
+  });
+
+  it('never reconnects after limit', () => {
+    const { feed, sockets, clock, last } = setup();
+    feed.connect();
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [] });
+    last().receive({ type: 'limit' });
+    last().drop(1000);
+    clock.advance(10 * 60_000);
+    feed.retry();
+    feed.connect();
+    expect(feed.status()).toBe('limit');
+    expect(sockets.length).toBe(1);
+  });
+
+  it('shows full on 1013 and reconnects only when asked', () => {
+    const { feed, sockets, clock, last } = setup();
+    feed.connect();
+    last().openNow();
+    last().drop(CLOSE_TRY_AGAIN);
+    clock.advance(10 * 60_000);
+    expect(feed.status()).toBe('full');
+    expect(sockets.length).toBe(1);
+    feed.retry();
+    expect(sockets.length).toBe(2);
+    expect(feed.status()).toBe('connecting');
+  });
+
+  it('backs off 1, 2, 4, 8, 16, then 30 s, and gives up after 2 minutes', () => {
+    const { feed, sockets, clock, last } = setup();
+    feed.connect();
+    const delays: number[] = [];
+    while (feed.status() !== 'gave-up') {
+      last().drop(1006); // a failed connect: Render asleep, or a refused handshake
+      if (feed.status() === 'gave-up') break;
+      expect(feed.status()).toBe('waking');
+      delays.push(clock.pendingDelays()[0] / 1000);
+      clock.advance(clock.pendingDelays()[0]);
+    }
+    expect(delays.slice(0, BACKOFF_S.length)).toEqual(BACKOFF_S);
+    expect(delays.slice(BACKOFF_S.length).every((d) => d === 30)).toBe(true);
+    expect(clock.t).toBeGreaterThanOrEqual(GIVE_UP_AFTER_MS);
+    expect(clock.t).toBeLessThan(GIVE_UP_AFTER_MS + 30_000);
+    const opened = sockets.length;
+    clock.advance(10 * 60_000);
+    expect(sockets.length).toBe(opened);
+    feed.retry();
+    expect(sockets.length).toBe(opened + 1);
+  });
+
+  it('a snapshot after a drop resets the backoff', () => {
+    const { feed, clock, last } = setup();
+    feed.connect();
+    last().drop(1006);
+    clock.advance(1000);
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [] });
+    last().drop(1006);
+    expect(clock.pendingDelays()).toEqual([1000]);
+  });
+
+  it(`sends a heartbeat every ${HEARTBEAT_MS / 1000} s while open, and stops when closed`, () => {
+    const { feed, clock, last } = setup();
+    feed.connect();
+    const socket = last();
+    socket.openNow();
+    clock.advance(HEARTBEAT_MS * 2);
+    expect(socket.sent).toEqual(['{"type":"hb"}', '{"type":"hb"}']);
+    feed.disconnect();
+    clock.advance(HEARTBEAT_MS * 2);
+    expect(socket.sent.length).toBe(2);
+    expect(socket.closed).toBe(true);
+  });
+});

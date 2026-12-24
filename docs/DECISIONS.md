@@ -1411,6 +1411,12 @@ on file) decide it; if they don't leave room, the caps come down again first.
   8b starts with a spike that deploys the scaffolded `@angular/ssr` app and confirms a
   server-rendered response. If it fails, the landing and summary routes are prerendered
   instead, and the article says so. SSR never calls the API during a render.
+  **Changed 24 Dec 2026 (step 8b plan, decision A, approved by Kola and Chat 2):** the server
+  render fetches `/api/v1/stats` and `/api/v1/model` only, with a 1.5 s timeout and no retry,
+  and passes them to the browser through `TransferState`. Alerts are never fetched on the
+  server. A timeout, 429 or 5xx renders the page without numbers and is cached for 30 s only.
+  The spike (step 8b-1) passed: `@angular/ssr` renders on Vercel Hobby through a Node function
+  wrapper, with `/` routed to the function before the filesystem.
 - **D5. No CIDR rule, recorded as protecting nothing.** Render's outbound ranges are shared by
   every Render service in the region, and Redis's own CIDR page says the free plan doesn't
   support it. ADR-014 D4's other mitigations stand.
@@ -1512,6 +1518,11 @@ must not let Redis traffic grow with the number of viewers, and must never touch
   origin refused before accepting (HTTP 403); uvicorn `ws_max_size=1024` (oversize closes with
   1009), `ws_ping_interval=30`, `ws_ping_timeout=10`; the client's `{"type":"hb"}` read and
   ignored; the caps and `limit` message of ADR-015 D3.
+  **Changed 24 Dec 2026 (step 8b plan review, change 1, Kola's decision):** the snapshot is
+  the newest 20 events, not 50. Every snapshot event counts toward the daily message cap
+  (ADR-015 D3), so a snapshot of 50 allowed at most 600 page views a day and 20 allows about
+  1,500. The dashboard's feed starts with 20 and fills to 50 from live events; its alerts
+  panel takes its 50 from REST.
 - **D8. No ground-truth labels** in the API or the dashboard. The dashboard shows scores, flags
   and rule hits, and the offline metrics as a static model card. A live evaluation view would
   need its own ADR.

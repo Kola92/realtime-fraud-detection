@@ -1165,3 +1165,71 @@ CI now runs `ruff format --check src tests scripts` after `ruff check`, so an un
 fails the run instead of being found later (mistakes rows 22 and 24). This ends the rule that
 `ruff format` runs only on named files Duet created: running it on one named file is still the way
 to fix a failure, and the check stops anything slipping through.
+
+## Entry 33: The 8b plan and the Vercel spike (step 8b, commit 8b-1)
+
+Chat 2 approved the 8b plan with six changes. Kola approved its three decisions:
+- **A, the server render's fetch:** only `/api/v1/stats` and `/api/v1/model`, with a 1.5 s
+  timeout. ADR-015 D4 is amended in place.
+- **B, merging web-only commits:** on CI, the sandbox run and Chat 2's PASS, because his laptop
+  can't install npm packages.
+- **C, the Vercel project:** Duet creates it through the connector, within Chat 2's limits.
+
+**The spike** scaffolded Angular 22.3 with `@angular/ssr`, zoneless, and deployed it to a new
+Vercel Hobby project, `fraudsvc-dashboard` (Frankfurt, Node 22.x).
+- **The first deploy failed for `/`.** Vercel matched the root against the filesystem and served
+  the static CSR shell, `index.csr.html`, so the home page was never server-rendered. `/about`
+  was fine.
+- **The fix:** `routes` sends `/` to the function first, then real files, then everything else to
+  the function.
+- **The second deploy passed all four criteria:** both routes rendered on the server with Node
+  v22.24.0, a repeat request was `x-vercel-cache: HIT`, and static files never reached the
+  function.
+
+| Invocation | Active CPU |
+|---|---|
+| Cold | 210 ms |
+| Prewarmed | 320 ms |
+| Hot | 56 ms |
+
+Peak memory was 199 MB.
+
+## Entry 34: The snapshot cut to 20, the dashboard's data layer, and the CI web job (8b-2)
+
+**Snapshot 20, not 50** (Chat 2's change 1, Kola's decision). Every snapshot event counts toward
+the 30,000-message daily cap, so 50 allowed at most 600 page views a day; 20 allows about 1,500.
+The test checks the snapshot is the newest 20, oldest first, and that it adds 20 to the count.
+Setting the constant back to 50 fails it. ADR-016 D7 records the change.
+
+**The data layer, in `web/src/app/services`:**
+- `ApiConfig`: the API's URL from `FRAUDSVC_API_URL` on the server, passed to the browser through
+  `TransferState`.
+- `ApiClient`:
+  - maps each response to what the page shows: ok, paused on a 429, waking on a timeout, a
+    network error or a 5xx, and failed on anything else;
+  - the server waits 1.5 s and never asks for alerts;
+  - the browser asks for 50 alerts.
+- **Transfer cache:** HTTP's transfer cache hands only stats and model to the browser.
+- `LiveFeed`:
+  - the socket, browser only, with snapshot then live;
+  - a new pass clears the feed, and late events from an older pass are dropped;
+  - never reconnects after `limit`; after 1013, only when Try again is pressed;
+  - backoff of 1, 2, 4, 8, 16, then 30 s, giving up after 2 minutes;
+  - a heartbeat every 60 s.
+
+A browser can't see the HTTP status of a refused handshake, so a 403 for a wrong origin backs off
+and gives up like any failed connect. The plan's "no reconnect after a 403" can't be told apart
+in the browser.
+
+**Tests:** 22 Vitest tests. Four mutants, each one rule removed, were each caught:
+- the late-pass drop;
+- the server-render guard;
+- the 1013 handling;
+- the server's no-alerts rule.
+
+**CI `web` job:**
+- Node from `web/.nvmrc`, with `scripts/check-node.mjs` failing below 22.22.3;
+- `npm ci`, then a step that fails on `[innerHTML]` or `bypassSecurityTrust` in `web/src`;
+- `npm audit --omit=dev --audit-level=high` gating, with exceptions in `web/AUDIT_EXCEPTIONS.md`
+  (none today); the full audit reported only;
+- the unit tests, then `ng build`.

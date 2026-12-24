@@ -24,6 +24,7 @@ from fraudsvc.api.live import (
     CLOSE_TIMEOUT_S,
     CLOSE_TRY_AGAIN,
     QUEUE_SIZE,
+    SNAPSHOT_EVENTS,
     DailyCounter,
     Hub,
     RestBudget,
@@ -255,9 +256,17 @@ def test_snapshot_then_live_with_stream_ids(redis_client, stream, tmp_path):
         wait_for(lambda: len(srv.server.config.app.state.reader.events) == 40)
         with connect(srv.ws + "/ws/events", origin=ORIGIN, open_timeout=5) as ws:
             snapshot = receive(ws)
+            hub = srv.server.config.app.state.hub
+            wait_for(lambda: hub.messages.total >= SNAPSHOT_EVENTS)
+            counted_after_snapshot = hub.messages.total
             entry = add(redis_client, stream, scored(40, flagged=True))
             live = receive(ws)
-    assert snapshot["type"] == "snapshot" and len(snapshot["events"]) == 40
+    # The newest SNAPSHOT_EVENTS of the 40, oldest first, and each counts toward the daily cap.
+    assert snapshot["type"] == "snapshot" and len(snapshot["events"]) == SNAPSHOT_EVENTS == 20
+    assert [uuid.UUID(e["event"]["txn_id"]).int - 1 for e in snapshot["events"]] == list(
+        range(20, 40)
+    )
+    assert counted_after_snapshot == SNAPSHOT_EVENTS
     assert live == {"type": "event", "pass": 1, "id": entry, "event": live["event"]}
     assert snapshot["pass"] == 1  # entries without a pass field count as pass 1
     assert uuid.UUID(live["event"]["txn_id"]).int - 1 == 40
@@ -300,10 +309,11 @@ def test_heartbeats_are_ignored_and_oversize_messages_close_with_1009(
 def test_the_message_cap_sends_limit_and_new_viewers_get_snapshot_then_limit(
     redis_client, stream, tmp_path
 ):
-    with server(stream, tmp_path, daily_message_cap=42) as srv:
+    # The cap leaves room for the snapshot and two live events, then the limit.
+    with server(stream, tmp_path, daily_message_cap=SNAPSHOT_EVENTS + 2) as srv:
         url = srv.ws + "/ws/events"
         with connect(url, origin=ORIGIN) as ws:
-            assert len(receive(ws)["events"]) == 40
+            assert len(receive(ws)["events"]) == SNAPSHOT_EVENTS
             add(redis_client, stream, scored(40))
             add(redis_client, stream, scored(41))
             messages = [receive(ws), receive(ws), receive(ws)]
@@ -338,7 +348,9 @@ def test_message_counts_are_flushed_and_read_back(redis_client, stream, tmp_path
         connect(srv.ws + "/ws/events", origin=ORIGIN) as ws,
     ):
         receive(ws)
-        wait_for(lambda: int(redis_client.get(stream.demo_messages(today.day)) or 0) == 40)
+        wait_for(
+            lambda: int(redis_client.get(stream.demo_messages(today.day)) or 0) == SNAPSHOT_EVENTS
+        )
     redis_client.set(stream.demo_messages(today.day), DAILY_MESSAGE_CAP - 10)
     with (
         server(stream, tmp_path, today=today) as srv,

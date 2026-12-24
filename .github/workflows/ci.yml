@@ -83,3 +83,47 @@ jobs:
           elif [ "$elapsed_ms" -gt "$WARN_MS" ]; then
             echo "::warning::pytest took ${elapsed} s, over the ${warn_s} s refactor trigger. Slowest: ${slowest}"
           fi
+
+  # The Angular dashboard (step 8b). Kola's laptop can't install npm packages, so this job is
+  # the dashboard's only test run outside the sandbox (step 8b plan, decision B).
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # Angular 22.3 needs Node 22.22.3 or later on 22.x (step 8b review, change 5).
+      - name: Versions
+        run: |
+          node --version
+          npm --version
+          node scripts/check-node.mjs
+      - name: Install locked dependencies
+        run: npm ci
+      # Event fields come from the API; Angular's escaping is the only guarantee, so nothing
+      # may bypass it (step 8b review, change 4).
+      - name: No raw HTML
+        run: |
+          if grep -rnE '\[innerHTML\]|bypassSecurityTrust' src; then
+            echo "web/src must not use [innerHTML] or bypassSecurityTrust"
+            exit 1
+          fi
+      # High and critical findings in production dependencies fail the run (change 3). A
+      # finding that can't be fixed yet goes in web/AUDIT_EXCEPTIONS.md with a date and reason.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Audit all dependencies (reported, not gating)
+        run: npm audit || true
+      - name: Unit tests
+        run: npx ng test --watch=false
+      - name: Build
+        run: npm run build
