@@ -33,4 +33,17 @@ describe('ThemeService', () => {
     expect(theme.theme()).toBeNull();
     expect(TestBed.inject(DOCUMENT).documentElement.hasAttribute('data-theme')).toBe(false);
   });
+
+  it('still switches for this visit when the browser blocks storage', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    document.documentElement.setAttribute('data-theme', 'light');
+    const theme = TestBed.inject(ThemeService);
+    theme.init();
+    expect(() => theme.toggle()).not.toThrow();
+    expect(theme.theme()).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    setItem.mockRestore();
+  });
 });

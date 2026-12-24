@@ -1,9 +1,12 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DOCUMENT,
+  DestroyRef,
   ElementRef,
   afterNextRender,
   computed,
+  inject,
   input,
   output,
   viewChild,
@@ -23,9 +26,11 @@ const SCALE_HI = 0.75;
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     role: 'dialog',
-    'aria-modal': 'false',
+    'aria-modal': 'true',
     'aria-labelledby': 'detail-h',
     '(document:keydown.escape)': 'close.emit()',
+    '(keydown.tab)': 'trap($event, false)',
+    '(keydown.shift.tab)': 'trap($event, true)',
   },
   template: `
     <div class="head">
@@ -104,9 +109,42 @@ export class EventDetail {
   readonly close = output<void>();
   private readonly closer = viewChild<ElementRef<HTMLButtonElement>>('closer');
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
   constructor() {
-    // Move focus into the panel when it opens, so keyboard and screen-reader users land on it.
+    // Remember what opened the panel, move focus into it, and give focus back on close, so
+    // keyboard and screen-reader users land where they were (8b-5 review, item 4).
+    const doc = inject(DOCUMENT);
+    const active = doc.activeElement as HTMLElement | null;
+    const opener = active && typeof active.focus === 'function' ? active : null;
     afterNextRender(() => this.closer()?.nativeElement.focus());
+    inject(DestroyRef).onDestroy(() => {
+      if (opener && opener.isConnected && opener !== doc.body) {
+        opener.focus();
+      }
+    });
+  }
+
+  /** Keeps Tab and Shift+Tab inside the panel while it is open. */
+  trap(event: Event, backwards: boolean): void {
+    const focusable = [
+      ...this.host.nativeElement.querySelectorAll<HTMLElement>(
+        'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => !el.hasAttribute('disabled'));
+    if (focusable.length === 0) {
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = this.host.nativeElement.ownerDocument.activeElement;
+    if (backwards && (active === first || !this.host.nativeElement.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!backwards && (active === last || !this.host.nativeElement.contains(active))) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   readonly money = money;

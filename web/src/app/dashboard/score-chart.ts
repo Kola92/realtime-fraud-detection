@@ -1,8 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { FeedEvent } from '../services/models';
 
+/** Width before the browser measures the chart (the server render), and its fixed height. */
 const W = 640;
-const H = 180;
+const H = 200;
 const PAD_X = 10;
 const PAD_Y = 14;
 
@@ -14,18 +26,18 @@ const PAD_Y = 14;
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <figure>
-      <svg
-        [attr.viewBox]="'0 0 ' + width + ' ' + height"
-        role="img"
-        [attr.aria-label]="label()"
-        preserveAspectRatio="none"
-      >
+      <svg [attr.viewBox]="'0 0 ' + width() + ' ' + height" role="img" [attr.aria-label]="label()">
+        @if (events().length === 0) {
+          <text class="waiting" [attr.x]="width() / 2" [attr.y]="height / 2" text-anchor="middle">
+            Waiting for the first events
+          </text>
+        }
         @if (thresholdY() !== null) {
-          <rect class="band" x="0" y="0" [attr.width]="width" [attr.height]="thresholdY()" />
+          <rect class="band" x="0" y="0" [attr.width]="width()" [attr.height]="thresholdY()" />
           <line
             class="threshold"
             [attr.x1]="0"
-            [attr.x2]="width"
+            [attr.x2]="width()"
             [attr.y1]="thresholdY()"
             [attr.y2]="thresholdY()"
           />
@@ -54,6 +66,7 @@ const PAD_Y = 14;
       </figcaption>
     </figure>
   `,
+  host: { style: 'display: block' },
   styles: `
     figure {
       margin: 0;
@@ -63,6 +76,10 @@ const PAD_Y = 14;
       height: 200px;
       display: block;
       overflow: visible;
+    }
+    .waiting {
+      fill: var(--text-2);
+      font-size: 14px;
     }
     .band {
       fill: var(--alert-soft);
@@ -139,8 +156,30 @@ export class ScoreChart {
   readonly threshold = input<number | null>(null);
   readonly selectedId = input<string | null>(null);
   readonly select = output<FeedEvent>();
-  readonly width = W;
   readonly height = H;
+  /** The chart's real width in pixels, so one unit of the drawing is one pixel on screen and the
+   * dots stay round (a stretched drawing made them ovals on wide screens). */
+  readonly width = signal(W);
+
+  constructor() {
+    const host = inject<ElementRef<HTMLElement>>(ElementRef);
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      const el = host.nativeElement;
+      const measure = () => {
+        const w = Math.round(el.getBoundingClientRect().width);
+        if (w > 0) {
+          this.width.set(w);
+        }
+      };
+      measure();
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        destroyRef.onDestroy(() => observer.disconnect());
+      }
+    });
+  }
 
   private readonly domain = computed(() => {
     const scores = this.events().map((e) => e.event.anomaly_score);
@@ -161,7 +200,8 @@ export class ScoreChart {
 
   readonly points = computed(() => {
     const oldestFirst = [...this.events()].reverse();
-    const step = oldestFirst.length > 1 ? (W - 2 * PAD_X) / (oldestFirst.length - 1) : 0;
+    const w = this.width();
+    const step = oldestFirst.length > 1 ? (w - 2 * PAD_X) / (oldestFirst.length - 1) : 0;
     return oldestFirst.map((e, i) => ({
       id: e.id,
       item: e,

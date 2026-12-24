@@ -366,6 +366,16 @@ tr.flagged td:first-child {
   cursor: default;
   animation: none;
 }
+.what {
+  white-space: normal;
+  min-width: 9rem;
+}
+.what .merchant {
+  display: block;
+}
+.small {
+  font-size: 0.8rem;
+}
 .row-btn {
   border: 0;
   padding: 0;
@@ -525,8 +535,12 @@ footer {
   :host {
     padding: 1.1rem 0.85rem 2rem;
   }
-  .hide-sm {
-    display: none;
+  .tiles {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem;
+  }
+  .tile {
+    padding: 0.8rem 0.85rem;
   }
   .clock {
     align-items: flex-start;

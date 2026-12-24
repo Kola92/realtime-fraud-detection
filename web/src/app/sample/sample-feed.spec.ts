@@ -2,7 +2,8 @@ import { PLATFORM_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { FEED_CLOCK, FEED_SIZE } from '../services/live-feed';
-import { SAMPLE_EVENTS } from './sample-data';
+import { SAMPLE_EVENTS, SAMPLE_MODEL } from './sample-data';
+import metrics from '../../../../src/fraudsvc/api/offline_metrics.json';
 import { SAMPLE_SNAPSHOT, SAMPLE_START, SampleApi, SampleFeed } from './sample-feed';
 
 function setup(platform = 'browser') {
@@ -76,5 +77,14 @@ describe('SampleApi', () => {
     expect(stats.kind === 'ok' && stats.value.flagged).toBe(flagged);
     const alerts = await firstValueFrom(api.alerts());
     expect(alerts.kind === 'ok' && alerts.value.events.every((e) => e.flagged)).toBe(true);
+  });
+});
+
+describe('the recording', () => {
+  it('was made with the model the API serves, to 12 significant digits', () => {
+    // The same rule scripts/check_model.py applies to the live model. If the model changes, the
+    // sample must be re-recorded from the demo, not left showing an old model (8b-5 review, 6).
+    const recorded = Number(SAMPLE_MODEL.threshold.toPrecision(12));
+    expect(recorded).toBe(Number(metrics.threshold));
   });
 });

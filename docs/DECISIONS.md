@@ -1788,6 +1788,25 @@ from spending the day's caps, and which headers protect a page that shows text f
   - *Traded away:* a second route to keep in step with the dashboard, and 177 KB of recorded data
     in the repository, regenerated from the demo rather than edited.
   - *What breaks if changed:* unlabelled, recorded events would pass for live ones.
+  - **Conditions (Chat 2, 8b-5 review):** the label can't be dismissed: the banner has no close
+    control and stays, with the blue status light and the page title, for the whole visit (a test
+    checks it after a full playback pass). `/` is always the live dashboard; `/sample` is reached
+    only from the notice's link, the "How it works" page, or directly, never by an automatic
+    redirect. The README and the article say what it is. A test fails if the recording's model
+    threshold differs from `api/offline_metrics.json` to 12 significant digits, the rule
+    `check_model.py` applies to the live model, so a changed model forces a re-recording. In 8c
+    the sample is re-recorded from 08:00 simulated time, to open the way the live demo will.
+- **D15. The detail panel is a modal dialog** (8b-5 review, item 4): `role="dialog"`,
+  `aria-modal="true"`, named by its heading. It takes focus on open, keeps Tab and Shift+Tab
+  inside, closes with Escape, the close button or the backdrop, and gives focus back to the
+  element that opened it.
+- **D16. The theme survives blocked storage** (8b-5 review, item 5). Reading the saved choice in
+  the inline script and writing it from the switch are both in `try`/`catch`; with storage
+  blocked, the page follows `prefers-color-scheme` and the switch still works for the visit. The
+  smoke test runs the inline script against a storage that throws.
+- **D17. Component-style budget 10 kB warning, 16 kB error** (Angular's default is 4 and 8). The
+  dashboard's own CSS is 7.4 kB because the page uses no UI library: every panel, chip, table and
+  the detail panel are styled by hand, which keeps the bundle small overall.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else
