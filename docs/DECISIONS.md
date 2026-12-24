@@ -1804,6 +1804,15 @@ from spending the day's caps, and which headers protect a page that shows text f
   the inline script and writing it from the switch are both in `try`/`catch`; with storage
   blocked, the page follows `prefers-color-scheme` and the switch still works for the visit. The
   smoke test runs the inline script against a storage that throws.
+- **D18. No transaction shows twice in the feed** (visual review, fix 1). `LiveFeed` and
+  `SampleFeed` drop an event whose `txn_id` is already in the feed, so the snapshot-then-live
+  boundary of a reconnect can't repeat one. The repeats in the review's full-page captures were the
+  capture tool stitching a scrolling page while a new event arrived; the recording holds no
+  repeats, and a test plays two full passes without one.
+- **D19. Phones get a two-line feed** (visual review, fix 2): below 640 px each event is a grid
+  row (time, amount, score and chip on line 1; merchant, channel and city on line 2), with no
+  sideways scrolling. The table keeps explicit ARIA table roles, because changing a table's CSS
+  display can drop its semantics, and the time button stays the keyboard route to the detail.
 - **D17. Component-style budget 10 kB warning, 16 kB error** (Angular's default is 4 and 8). The
   dashboard's own CSS is 7.4 kB because the page uses no UI library: every panel, chip, table and
   the detail panel are styled by hand, which keeps the bundle small overall.

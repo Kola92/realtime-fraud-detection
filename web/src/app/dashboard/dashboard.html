@@ -142,19 +142,19 @@
       </p>
     } @else {
       <div class="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Time</th>
-              <th scope="col" class="num">Amount</th>
-              <th scope="col">Merchant and channel</th>
-              <th scope="col">Score</th>
+        <table class="feed" role="table">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Time</th>
+              <th scope="col" role="columnheader" class="num">Amount</th>
+              <th scope="col" role="columnheader">Merchant and channel</th>
+              <th scope="col" role="columnheader">Score</th>
             </tr>
           </thead>
           <tbody>
             @for (item of rows(); track item.id) {
-              <tr [class.flagged]="isFlagged(item.event)" (click)="open(item.event)">
-                <td>
+              <tr role="row" [class.flagged]="isFlagged(item.event)" (click)="open(item.event)">
+                <td role="cell" class="time">
                   <button
                     type="button"
                     class="row-btn"
@@ -164,14 +164,16 @@
                     {{ utcTime(item.event.occurred_at) }}
                   </button>
                 </td>
-                <td class="num">{{ money(item.event.amount_minor, item.event.currency) }}</td>
-                <td class="what">
+                <td role="cell" class="num amt">
+                  {{ money(item.event.amount_minor, item.event.currency) }}
+                </td>
+                <td role="cell" class="what">
                   <span class="merchant">{{ category(item.event.merchant_category) }}</span>
                   <span class="muted small"
                     >{{ channel(item.event.channel) }} · {{ item.event.geo.city }}</span
                   >
                 </td>
-                <td>
+                <td role="cell" class="sc">
                   <span class="score">
                     <span class="bar"
                       ><i [style.width.%]="scoreWidth(item.event.anomaly_score)"></i

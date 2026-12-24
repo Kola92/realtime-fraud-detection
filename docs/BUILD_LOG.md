@@ -1387,3 +1387,21 @@ gained a sample-view check (21 in all).
 
 **Not seen in a browser by me:** the sandbox has no browser. The preview's `/sample` page is for
 Kola's look, and the visual-review gate in 8c stands.
+
+## Entry 39: 8b polish, from the visual review (step 8b, closes it)
+
+Kola took screenshots of `/sample` on the preview, desktop and phone, both themes, and Chat 2
+reviewed them. The design passed; these were fixed in `step8b-polish`:
+- **Round dots:** the chart drew a fixed 640-wide picture stretched to the card, so dots became
+  ovals on wide screens. It now measures its own width.
+- **The feed fits:** the channel moved under the merchant; below 640 px each event is a two-line
+  row, with no sideways scrolling; the Flagged chip fits at laptop widths.
+- **No repeats:** both feeds drop a transaction already shown. The repeats in the full-page captures
+  were the capture tool, not the data, but the snapshot-then-live boundary could cause them for
+  real.
+- **The detail panel is a proper dialog:** focus kept inside, given back to the opener.
+- **Smaller items:** the model table's header is plain, not sticky; an empty chart says "Waiting for
+  the first events"; the theme survives blocked storage; the sample's model is checked against
+  the API's; the sample banner can't be dismissed; `/sample` is proven to make no requests.
+
+Tests: 91 Vitest, 23 smoke checks.

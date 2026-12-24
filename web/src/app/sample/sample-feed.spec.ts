@@ -47,6 +47,19 @@ describe('SampleFeed', () => {
     expect(t.feed.events()[0]).toBe(SAMPLE_EVENTS[SAMPLE_START + 39]);
   });
 
+  it('never shows a transaction twice, over two full passes', () => {
+    // The visual review saw a row twice in full-page captures; the recording has no repeats and
+    // the playback adds none.
+    expect(new Set(SAMPLE_EVENTS.map((e) => e.event.txn_id)).size).toBe(SAMPLE_EVENTS.length);
+    const t = setup();
+    t.feed.connect();
+    for (let i = 0; i < 2 * SAMPLE_EVENTS.length; i += 1) {
+      t.step();
+      const ids = t.feed.events().map((e) => e.event.txn_id);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+
   it('starts a new pass at the end of the recording', () => {
     const t = setup();
     t.feed.connect();

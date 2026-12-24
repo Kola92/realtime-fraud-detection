@@ -67,7 +67,12 @@ export class SampleFeed {
       this._events.set([]);
     }
     const item = SAMPLE_EVENTS[this.next++];
-    this._events.update((list) => [item, ...list].slice(0, FEED_SIZE));
+    // Same rule as LiveFeed: a transaction already in the feed isn't added again.
+    this._events.update((list) =>
+      list.some((e) => e.event.txn_id === item.event.txn_id)
+        ? list
+        : [item, ...list].slice(0, FEED_SIZE),
+    );
   }
 }
 
