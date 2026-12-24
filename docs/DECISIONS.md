@@ -1681,11 +1681,22 @@ from spending the day's caps, and which headers protect a page that shows text f
   - `X-Content-Type-Options: nosniff` (also on the hashed files) and `Referrer-Policy:
     strict-origin-when-cross-origin`.
   - No `X-Powered-By`, and no runtime version on the page (spike review, item 4).
-  - Hashes, not a nonce: a nonce would be cached by the CDN with the page and reused for 15
-    minutes, which defeats it. Angular's `autoCsp` was tried first; Angular 22.3 refuses it with
+  - Hashes, not a nonce. A nonce works only if it is new for every response, so an attacker
+    can't learn it in advance. Vercel's CDN caches the page together with its headers for up to
+    15 minutes (D2), so every viewer in that time gets the same nonce, and anyone can read it from
+    one fetch and use it in an injected script. A hash names the exact script, so a cached page and
+    its cached header stay in step and nothing reusable is exposed. Angular's `autoCsp` was tried first; Angular 22.3 refuses it with
     SSR ("Cannot set both SSR and auto-CSP at the same time"), so `server.ts` hashes the scripts
     itself. The transfer-state block is `type="application/json"`, which isn't run, so it needs no
     hash.
+  - **`'unsafe-inline'` for styles is a known, reasoned exception** (Chat 2, 8b-4 review). Angular
+    puts component styles in `<style>` elements. Inline styles are dangerous when injected markup
+    can reach the page; here Angular's escaping and CI's raw-HTML check keep it out. Scripts, the
+    real risk, stay strict.
+  - **HSTS comes from Vercel.** Checked 24 Dec on the project's `vercel.app` production deployment
+    (`dpl_GWwB8yV6RuYHfgYeKM4cWanZmKMW`) and its previews: `strict-transport-security:
+    max-age=63072000; includeSubDomains; preload`. `server.ts` doesn't set it, so a local run
+    over plain http doesn't pin the browser to https.
 - **D4. Proxy headers.** Angular trusts only `x-forwarded-proto` and `x-forwarded-host`, which
   Vercel's edge sets. `allowedHosts` is `localhost` and `*.vercel.app` until step 8c narrows it to
   the project's own host.
@@ -1733,7 +1744,8 @@ from spending the day's caps, and which headers protect a page that shows text f
 - **D10. Colour contrast** (8b-3 review, item 2). Both themes' tokens live in `web/src/styles.css`,
   and `web/scripts/check-contrast.mjs` checks every pairing the page uses in CI: text 4.5:1, chart
   marks 3:1. It also fails if the dark tokens written for the switch and for the system setting
-  drift apart. The lowest ratio for each colour:
+  drift apart. The chart has no axis; its marks are the dots and the threshold line. The lowest
+  ratio for each colour:
 
   | Colour | Minimum | Light theme | Dark theme |
   |---|---|---|---|
@@ -1752,8 +1764,9 @@ from spending the day's caps, and which headers protect a page that shows text f
   rules and model score in words.
 - **D11. Screen readers hear a summary, not each row** (8b-3 review, item 1). A polite live region
   says what arrived in the feed at most every 10 s ("12 new events, 2 flagged"), and nothing when
-  nothing arrived. At 1.5 events a second, a row-by-row announcement would make a screen reader
-  unusable. The detail panel takes focus when it opens and closes with Escape.
+  nothing arrived. It speaks only while the socket is live: while paused, waking or after `limit`
+  it says nothing and doesn't save up what arrived. The feed table itself is not a live region. At
+  1.5 events a second, a row-by-row announcement would make a screen reader unusable. The detail panel takes focus when it opens and closes with Escape.
 - **D12. Amounts in their own currency** (8b-3 review, item 3). `money()` divides by the currency's
   own minor-unit factor, read from `Intl.NumberFormat`, and shows the narrow symbol: `₦1,250.00`,
   `£45.99`, `$1.00`, `€2,500.50`. It was dividing by 100 for every currency, which happened to be

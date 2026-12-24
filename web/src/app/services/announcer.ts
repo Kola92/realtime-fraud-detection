@@ -17,13 +17,16 @@ export class FeedAnnouncer {
   private timer: unknown = null;
   private lastSeenId: string | null = null;
   private events: Signal<FeedEvent[]> | null = null;
+  private live: () => boolean = () => true;
 
   readonly message = this._message.asReadonly();
 
-  /** Starts summarising the given feed (newest first). The events already there count as seen. */
-  start(events: Signal<FeedEvent[]>): void {
+  /** Starts summarising the given feed (newest first). The events already there count as seen.
+   * Nothing is announced unless `live()` says the socket is live (8b-4 review, item 1). */
+  start(events: Signal<FeedEvent[]>, live: () => boolean = () => true): void {
     this.stop();
     this.events = events;
+    this.live = live;
     this.lastSeenId = events()[0]?.id ?? null;
     this.timer = this.clock.setInterval(() => this.tick(), ANNOUNCE_EVERY_MS);
   }
@@ -37,6 +40,11 @@ export class FeedAnnouncer {
 
   private tick(): void {
     const events = this.events?.() ?? [];
+    if (!this.live()) {
+      // Paused, limit, waking: say nothing, and don't save up what arrived for later.
+      this.lastSeenId = events[0]?.id ?? this.lastSeenId;
+      return;
+    }
     const seenAt =
       this.lastSeenId === null ? -1 : events.findIndex((e) => e.id === this.lastSeenId);
     // Not found: the feed rolled past it, or a new pass cleared it, so everything is new.

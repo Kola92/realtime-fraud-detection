@@ -193,7 +193,7 @@ export class Dashboard {
       this.now.set(new Date());
       this.loadAlerts();
       this.feed.connect();
-      this.announcer.start(this.feed.events);
+      this.announcer.start(this.feed.events, () => this.feed.status() === 'live');
     });
     inject(DestroyRef).onDestroy(() => {
       this.feed.disconnect();

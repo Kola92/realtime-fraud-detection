@@ -8,7 +8,7 @@ function item(n: number, flagged = false): FeedEvent {
   return { id: `${n}-0`, event: { flagged } as FeedEvent['event'] };
 }
 
-function setup() {
+function setup(status: () => string = () => 'live') {
   let tick: (() => void) | null = null;
   const clock = {
     now: () => 0,
@@ -26,7 +26,7 @@ function setup() {
   });
   const announcer = TestBed.inject(FeedAnnouncer);
   const events = signal<FeedEvent[]>([item(1)]);
-  announcer.start(events);
+  announcer.start(events, () => status() === 'live');
   return { announcer, events, clock, fire: () => tick!() };
 }
 
@@ -35,6 +35,7 @@ describe('FeedAnnouncer', () => {
     const t = setup();
     for (let n = 2; n <= 16; n += 1) {
       t.events.update((list) => [item(n, n % 7 === 0), ...list]);
+      TestBed.tick();
       expect(t.announcer.message()).toBe('');
     }
     t.fire();
@@ -68,5 +69,35 @@ describe('FeedAnnouncer', () => {
     const t = setup();
     t.announcer.stop();
     expect(t.clock.clearInterval).toHaveBeenCalledWith(1);
+  });
+
+  it('gives exactly one announcement for 30 events in 10 s, with the right counts', () => {
+    const t = setup();
+    for (let n = 2; n <= 31; n += 1) {
+      t.events.update((list) => [item(n, n % 10 === 0), ...list]);
+    }
+    const messages = new Set<string>();
+    messages.add(t.announcer.message());
+    t.fire();
+    messages.add(t.announcer.message());
+    expect([...messages]).toEqual(['', '30 new events, 3 flagged']);
+  });
+
+  it.each(['paused', 'limit', 'waking'])('announces nothing while the status is %s', (status) => {
+    const t = setup(() => status);
+    t.events.update((list) => [item(2, true), item(3), ...list]);
+    t.fire();
+    expect(t.announcer.message()).toBe('');
+  });
+
+  it('does not save up what arrived while not live for the next summary', () => {
+    let status = 'paused';
+    const t = setup(() => status);
+    t.events.update((list) => [item(2), ...list]);
+    t.fire();
+    status = 'live';
+    t.events.update((list) => [item(3), ...list]);
+    t.fire();
+    expect(t.announcer.message()).toBe('1 new event, 0 flagged');
   });
 });
