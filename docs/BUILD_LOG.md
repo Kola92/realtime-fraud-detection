@@ -835,3 +835,37 @@ reads Redis Cloud's "30 MB"; and the 2-a-second demo maximum is
 provisional until step 8a measures the API's command rate, with 1 a
 second the default.
 
+
+## Entry 25: Step 8a starts: the CI speed budget, ADR-015 and ADR-016 (step 8a, commit 1)
+
+Step 7 closed at `6287a79`. Chat 2 reviewed the 8a plan and the hosting draft together and
+released commits 1 to 3; commit 4 (the WebSocket and the demo process) waits for an addendum on
+the demo timeline, the process rules, the budget and the model file.
+
+**The CI speed budget.** The laptop run now checks counts only; speed is checked in CI. The
+pytest step times the pytest command alone and prints the time in every outcome. Over 120 s it
+fails with an error annotation; over 90 s it passes with a warning that the approved
+`test_injection.py` module-fixture refactor is due. pytest's own exit code is kept first, so a
+failing suite still reads as a failing suite. Before this commit, a throwaway branch with the
+limits set to 1 s and 0.5 s proved the error path on GitHub Actions (run linked in the status
+file); the branch was then deleted.
+
+**ADR-015 (Proposed)** records the $0 hosting: one Render free web service for the API, scorer
+and producer; Angular SSR on Vercel Hobby behind an 8b spike; no CIDR rule; exact-origin CORS
+and an `Origin` check on the socket; a weekly keepalive. The draft budgeted Redis Cloud's 5 GB a
+month and missed Render's own 5 GB outbound limit on the same traffic (mistakes row 23). The
+review cut the producer to 10,000 events a day, added a 50,000-message daily cap on what viewers
+receive, a slim event on the socket and 20 viewers at most, which keeps both providers near
+2 GB a month before the API's own reads.
+
+**ADR-016 (Accepted)** records the API: REST answered from the reader's in-process windows, so
+Redis traffic doesn't grow with viewers; one plain `XREAD` reader per process; validation before
+anything is served; no ground-truth labels. Chat 2 ran the plan's details on the locked
+versions and corrected four: stream IDs are timestamps, so a gap is detected from the stream's
+head, not from an "expected next" ID; a separate window of flagged events, since 1.5% of 500 is
+7 or 8 alerts; a wrong origin gets HTTP 403, not a 1008 close; and closing a stuck viewer can
+hang, so the reader only drops it and the viewer's own task closes it with a timeout.
+
+**Laptop:** one new unmarked test file, `tests/test_api_imports.py` (4 tests): fastapi, uvicorn
+and `websockets.sync.client` import, and `requirements.lock` has no httpx. A pass on the laptop
+shows its venv already has what the API tests need.

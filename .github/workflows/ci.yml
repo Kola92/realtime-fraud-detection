@@ -53,5 +53,22 @@ jobs:
           python -c "import redis; r = redis.Redis.from_url('redis://127.0.0.1:6379/0'); print('redis server', r.info()['redis_version'])"
       - name: Ruff
         run: ruff check src tests scripts
+      # Speed budget (working contract, 24 Dec 2026): fail at 120 s, refactor trigger at 90 s.
+      # Times the pytest command only; pytest's own exit code comes first.
       - name: Tests
-        run: pytest -q -rs --durations=5
+        run: |
+          start_ns=$(date +%s%N)
+          set +e
+          pytest -q -rs --durations=5
+          status=$?
+          set -e
+          elapsed_ms=$(( ($(date +%s%N) - start_ns) / 1000000 ))
+          elapsed="$((elapsed_ms / 1000)).$(printf '%03d' $((elapsed_ms % 1000)))"
+          echo "pytest took ${elapsed} s (fail at 120 s, refactor trigger at 90 s)"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if [ "$elapsed_ms" -gt 120000 ]; then
+            echo "::error::pytest took ${elapsed} s, over the 120 s budget"
+            exit 1
+          elif [ "$elapsed_ms" -gt 90000 ]; then
+            echo "::warning::pytest took ${elapsed} s, over the 90 s refactor trigger (test_injection.py module fixtures)"
+          fi

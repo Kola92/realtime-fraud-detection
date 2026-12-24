@@ -1316,3 +1316,200 @@ or idle loops added without counting, can pass the 100 ops/sec tier's limit; a p
 near 6,000 accounts or longer TTLs pass the 20 MB ceiling of the 30 MB database; a TTL
 shorter than the duplicate window lets a late duplicate through.
 
+
+## ADR-015: Where the demo runs, at $0
+
+**Status:** Proposed, 24 Dec 2026 (Chat 2 review of the draft, same day). The host choices are
+approved; the demo process itself (D1's process rules and D3's timeline) is settled in the
+step 8a commit 4 addendum, and this ADR becomes Accepted with it. Nothing is deployed until step
+8c, and every provider limit below is read again on the deploy day.
+
+**Problem solved:** ADR-004 left SSR hosting open, and ADR-014 D4 left questions for the deploy
+step. The demo needs a public Angular SSR page, a FastAPI service holding WebSockets open, the
+scorer and producer running, and Redis Cloud Free (ADR-014 D4), all at $0 with no card on file.
+Four questions decide it: whether free tiers keep WebSockets open or sleep and drop them; where
+Angular SSR runs; whether the API host has a stable egress IP for Redis Cloud's CIDR rule; and
+what CORS and origin rules apply.
+
+**Facts from provider pages (read 24 Dec 2026):**
+
+| Provider and page | Fact that matters here |
+|---|---|
+| Render, "Deploy for Free" | Free web services spin down after 15 minutes "without receiving any inbound traffic"; inbound HTTP and WebSocket messages on an existing connection count. Spin-up takes about a minute. 750 free instance hours per workspace a month, shared by every free service in it. One instance. Only web services, Postgres and Key Value have free instances. Free services "can be suspended" for an uncommonly high volume of service-initiated traffic; no number is given |
+| Render changelog, 24 Feb 2026 | Incoming WebSocket messages on an existing connection now delay spin-down |
+| Render, "WebSockets on Render" | No maximum connection duration; connections close when the instance is replaced, with a 30 s SIGTERM window; pings both ways and reconnect with exponential backoff recommended |
+| Render, "Outbound bandwidth" | Hobby: 5 GB a month. WebSocket responses to browsers are billed. With no payment method, over the limit "Render spins down your workspace's services until the start of the next month", which includes MedTrack |
+| Render, compute plans | Free web service: 0.1 CPU, 512 MB RAM |
+| Render, "Outbound IP addresses" | "Outbound IP ranges are shared across *all* services in the same region"; static IPs are a paid feature |
+| Redis Cloud, "Essentials plans" | Free 30 MB: 30 connections, 100 ops/sec, 5 GB monthly network bandwidth, "CIDR allow rules: 1" |
+| Redis Cloud, "Configure CIDR allow list" | "This feature is not supported on free Redis Cloud Essentials plans" (contradicts the plan table) |
+| Redis support, inactivity article | A free database inactive for 14 consecutive days is deleted; "Only Redis read or write commands reset the inactivity timer"; `PING` is not mentioned |
+| GitHub, "Disabling and enabling a workflow" | "In a public repository, scheduled workflows are automatically disabled when no repository activity has occurred in 60 days" |
+| Vercel, "Hobby Plan" (updated 12 Nov 2026) | Free; 1M function invocations, 4 active CPU-hours, 100 GB fast data transfer a month; over a limit the feature pauses for 30 days, no charge |
+| Vercel, "Supported Frameworks" | Angular has a preset; Angular is not in the SSR support matrix |
+
+**Measured (sandbox, Redis 7.0.15, 50 accounts x 20 days, 2,201 events):** Redis traffic per
+event from `INFO stats` `total_net_input_bytes` and `total_net_output_bytes`: producer 508 in,
+42 out; scorer 2,941 in, 1,781 out; 5,272 in total; idle polling 144 B a second. What Redis
+receives is what the API host sends: 3,449 B per event outbound from Render. The full
+`ScoredEvent` is about 768 B of JSON; without `features` and the three version fields, 479 B.
+
+**Budget, 30 days, at most (both providers):**
+
+| Traffic | Render outbound (5 GB) | Redis Cloud network (5 GB) |
+|---|---|---|
+| Producer and scorer at 10,000 events a day | 1.03 GB | 1.58 GB |
+| Viewer messages, at most 50,000 a day of the slim event (about 540 B with its envelope) | 0.81 GB | 0 |
+| Idle polling while awake (at most about 744 h) | about 0.2 GB | 0.39 GB |
+| **Total before the API's own reads** | **about 2.0 GB** | **about 2.0 GB** |
+
+Commit 5 of step 8a measures the real figures, both directions, per provider, including the
+API's reads.
+
+**Decision:**
+
+- **D1. One Render free web service runs everything server-side:** `python -m fraudsvc.demo`
+  runs the API, the scorer and the producer in one process. Render has no free worker, and
+  three web services would triple the share of the 750 workspace hours. Region: Frankfurt,
+  with the Redis Cloud database in AWS `eu-central-1` if the free plan offers it there. A
+  worker thread that dies does **not** take the process down by itself (a thread's exception
+  leaves `/health` answering 200), so the demo process watches its threads and exits non-zero
+  if one ends unexpectedly; the rules for that, the lease wait during a deploy overlap and the
+  shutdown order are in the commit 4 addendum.
+- **D2. The service sleeps when nobody watches.** A browser can't send protocol pings, so the
+  dashboard sends `{"type":"hb"}` every 60 s, which keeps the service awake while a tab is
+  open. The first visitor after a quiet spell waits about a minute; the page says the demo is
+  waking up and retries the socket with exponential backoff (1, 2, 4, 8 s, capped at 30 s). A
+  tab costs hours only while it is connected: when a daily cap is reached (D3) every viewer is
+  disconnected, so a forgotten tab can't keep the service awake all day.
+- **D3. The producer runs only while someone watches, under two daily caps:** at most 10,000
+  events a UTC day (2 h 47 min of viewing at 1 a second) and at most 50,000 messages a day to
+  viewers, snapshot events included, counted in Redis so a restart doesn't reset them. At
+  either cap the server sends `{"type":"limit"}` to every viewer and closes; until the next UTC
+  day a new viewer gets the snapshot and is closed, and the client does not reconnect after
+  `limit`. At most 20 viewers at once. The socket carries a slim event without `features` and
+  the version fields. What the producer publishes, from where, and across restarts (the demo
+  timeline) is in the commit 4 addendum.
+- **D4. Angular SSR runs on Vercel Hobby,** as a separate project; the browser opens the
+  WebSocket straight to the Render service. Vercel's SSR matrix doesn't list Angular, so step
+  8b starts with a spike that deploys the scaffolded `@angular/ssr` app and confirms a
+  server-rendered response. If it fails, the landing and summary routes are prerendered
+  instead, and the article says so. SSR never calls the API during a render.
+- **D5. No CIDR rule, recorded as protecting nothing.** Render's outbound ranges are shared by
+  every Render service in the region, and Redis's own CIDR page says the free plan doesn't
+  support it. ADR-014 D4's other mitigations stand.
+- **D6. CORS and origins.** REST: `CORSMiddleware` with the exact list in
+  `FRAUDSVC_ALLOWED_ORIGINS` (the Vercel production domain; in development, also
+  `http://localhost:4200` in the same variable), `GET` only, no credentials, no wildcard. The
+  WebSocket endpoint checks `Origin` against the same list before accepting, so a wrong
+  origin gets HTTP 403. `Origin` stops other websites from embedding the feed, not scripts,
+  which can send any header; the viewer and message caps cover scripts. No cookies or auth,
+  so no CSRF surface.
+- **D7. Keeping the free database alive.** A scheduled GitHub Actions workflow (weekly, plus
+  `workflow_dispatch`) calls the public `GET /ready` with `curl` retries for up to about 3
+  minutes, to ride out the cold start. `/ready` does `SET` with a short TTL, since only read
+  and write commands reset Redis's 14-day timer. No secret is needed (ADR-014 D3 stands). In a
+  public repository GitHub disables scheduled workflows after 60 days without activity, so the
+  keepalive stops once the project goes quiet, and the database is deleted about 14 days
+  later. The README carries the recovery: create a database, set `REDIS_URL` on Render, and
+  the app seeds itself on start.
+
+**Options considered:**
+
+| Option | Verdict |
+|---|---|
+| Render free web service, all in one process | Chosen (D1) |
+| Three Render free web services | Rejected: three times the hours |
+| Render background worker for the scorer | Rejected: no free instance type |
+| Angular SSR on a second Render free web service | Rejected: a second cold start of about a minute, and more of the shared hours |
+| Angular SSR on Vercel Hobby | Chosen, behind the 8b spike (D4) |
+| Render Key Value instead of Redis Cloud | Rejected: one free instance per workspace, already used by MedTrack (ADR-014) |
+| Producer at 1 a second around the clock | Rejected: 13.7 GB a month of Redis traffic and about 9 GB from Render, each against a 5 GB limit |
+| 20,000 events a day and 50 viewers (first draft) | Rejected in review: Render's own 5 GB outbound limit was missed (mistakes row 23) |
+
+**Traded away:** the first visitor after a quiet spell waits about a minute. Scoring runs only
+while someone watches, so there is no history from quiet periods. One process shares 0.1 CPU
+and 512 MB among the API, the scorer and the producer; sandbox scoring is 14.2 ms of CPU per
+event, about 14% of a 0.1 CPU quota at 1 a second, to be checked on the real instance in 8c.
+MedTrack shares the 750 hours and the 5 GB outbound on the same workspace, and going over the
+outbound limit with no card would stop MedTrack too.
+
+**What breaks if changed:** removing the heartbeat lets Render spin the service down under an
+open dashboard. Removing the viewer gate or the caps passes a 5 GB limit within days and can
+stop every service on the workspace. Letting SSR call the API makes page loads hang for a
+minute. A wildcard origin lets any site embed the live feed. Moving real data here still needs
+TLS (ADR-014).
+
+**Sources, read 24 Dec 2026:** render.com/docs/free; render.com/changelog (free web services
+and WebSocket messages, 24 Feb 2026); render.com/docs/websocket; render.com/docs/outbound-bandwidth;
+render.com/docs/compute-plans; render.com/docs/outbound-ip-addresses; render.com/docs/key-value;
+redis.io Redis Cloud "Essentials plans", "Configure CIDR allow list" and "TLS"; Redis support
+article 33138489404818 (inactivity); docs.github.com "Disabling and enabling a workflow";
+vercel.com/docs/plans/hobby; vercel.com/docs/frameworks/more-frameworks.
+
+## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
+
+**Status:** Accepted, 24 Dec 2026 (Chat 2 review of the step 8a plan). The WebSocket parts land
+in step 8a commit 4, after its addendum.
+
+**Problem solved:** the dashboard (ADR-004) needs recent alerts, summary numbers, the model's
+details and a live feed, from a pipeline that runs on a 100 ops/sec, 5 GB Redis tier. The API
+must not let Redis traffic grow with the number of viewers, and must never touch ground truth
+(ADR-012).
+
+**Decision:**
+
+- **D1. Endpoints:** `GET /health` (liveness, no Redis); `GET /ready` (200 when Redis answers
+  and the `scorers` group exists, else 503, cached 5 s; it also does the keepalive `SET` of
+  ADR-015 D7, so the API writes to Redis for that and for the demo switch, nothing else);
+  `GET /api/v1/alerts?limit=50`; `GET /api/v1/stats`; `GET /api/v1/model`; `WS /ws/events`;
+  FastAPI's `/docs` and `/openapi.json`. Every body is a pydantic model, versioned under
+  `/api/v1`.
+- **D2. One reader per process, REST from memory.** An asyncio task reads `txn.scored` with
+  plain `XREAD BLOCK 2000` (never the scorers' group). At start it backfills the whole stream
+  (at most `MAXLEN_SCORED`, 2,000 entries) with `XREVRANGE`, then reads live from the last ID
+  it loaded; an empty stream starts from `0-0`, never `$`. Two windows: the newest 500 events,
+  and the newest 200 flagged events (about 1.5% of events are flagged, so a 500-event window
+  holds only 7 or 8 alerts). REST answers from these windows, so viewers cost no Redis
+  commands.
+- **D3. Validate before serving.** Every entry passes `ScoredEvent.model_validate` before it
+  enters a window; an invalid one is logged by stream ID, counted in `invalid_scored` and
+  skipped (ADR-014 D4).
+- **D4. Possible loss is detected from the stream's head, not from ID sequence.** Stream IDs
+  are timestamps, so there is no "expected next" ID, and `max-deleted-entry-id` stays `0-0`
+  after a trim on 7.0.15. After an error or a stall, the reader reads the stream's first entry;
+  if its ID is newer than the last ID the reader saw, entries may have been trimmed past it,
+  and `scored_gaps` goes up by 1.
+- **D5. Errors:** a Redis error backs off 0.5, 1, 2, then 5 s capped; `/ready` is 503 while the
+  reader is down, and the windows keep serving what they hold.
+- **D6. The model card** comes from the loaded model (version, threshold, trees) and a small
+  committed JSON of the ADR-013 offline metrics carrying the threshold `0.573152593859`; the
+  API refuses to serve the metrics if the loaded threshold differs. The API never imports
+  `fraudsvc.evaluation`, which imports the truth module.
+- **D7. WebSocket (commit 4):** snapshot then live, each message with its stream ID; the
+  snapshot is taken and the viewer's queue registered with no `await` between them; a slim
+  event model without `features` and the version fields; one bounded queue per viewer, and a
+  full queue removes the viewer from the reader's set and signals that viewer's own task,
+  which closes with a short timeout and then cancels (a stuck client may see 1006, so no close
+  code is promised); at most 20 viewers, the 21st accepted then closed with 1013; a wrong
+  origin refused before accepting (HTTP 403); uvicorn `ws_max_size=1024` (oversize closes with
+  1009), `ws_ping_interval=30`, `ws_ping_timeout=10`; the client's `{"type":"hb"}` read and
+  ignored; the caps and `limit` message of ADR-015 D3.
+- **D8. No ground-truth labels** in the API or the dashboard. The dashboard shows scores, flags
+  and rule hits, and the offline metrics as a static model card. A live evaluation view would
+  need its own ADR.
+- **D9. Tests use a real server:** uvicorn started in a thread on a free port, `urllib.request`
+  for REST and `websockets.sync.client` for the socket. No `httpx`, so no new dependency on the
+  laptop. Slow-viewer tests use a fake sender, since a real local socket buffers thousands of
+  messages before a queue fills.
+
+**Traded away:** the windows reset on restart and are refilled from the stream, so `stats`
+covers at most the 2,000 entries `txn.scored` keeps. Labels would make a more striking
+dashboard; leaving them out keeps the claim that the scorer can't see the answers easy to
+check.
+
+**What breaks if changed:** REST that reads Redis per request makes Redis traffic grow with
+viewers. Starting the reader at `$` after the backfill can lose the entries in between. An
+`await` between the snapshot and registering the queue can lose an event. A reader that waits
+on a viewer lets one stuck browser stall every other viewer. Importing `fraudsvc.evaluation`
+into the API puts the truth module on the serving path.

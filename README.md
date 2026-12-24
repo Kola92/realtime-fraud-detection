@@ -5,12 +5,12 @@ transaction is scored by two independent signals, a rule engine and an
 Isolation Forest anomaly model, and flagged transactions appear on a
 live Angular dashboard over WebSockets.
 
-**Status:** in progress, step 7 of 8. Built and tested: the event models,
+**Status:** in progress, step 8 of 8 (8a, the API). Built and tested: the event models,
 the seeded traffic generator, fraud scenarios with legitimate twins and a
 separate truth store, the 21-feature pipeline, the rule engine, the
 Isolation Forest and its evaluation, the Redis state store, and the Redis
 Streams pipeline (producer, scorer with a fenced lease, dead letters and
-recovery). Not built yet: the API, the WebSocket and the Angular dashboard.
+recovery). Not built yet: the API, the WebSocket, the Angular dashboard and the deploy.
 
 ## Roadmap
 
@@ -22,8 +22,11 @@ recovery). Not built yet: the API, the WebSocket and the Angular dashboard.
 | 4 | Rule engine R001 to R008 | Done |
 | 5 | Fraud scenarios, legitimate twins, truth store | Done |
 | 6 | Isolation Forest training, evaluation, ablation | Done |
-| 7 | Redis state store, CI, Redis Streams pipeline, crash tests, measurement | In review |
-| 8 | FastAPI with Swagger and WebSocket, Angular SSR dashboard, hosting, deploy, article | Next |
+| 7 | Redis state store, CI, Redis Streams pipeline, crash tests, measurement | Done |
+| 8a | FastAPI with Swagger, the `txn.scored` reader, WebSocket fan-out, entry points | In progress |
+| 8b | Angular SSR dashboard | Next |
+| 8c | Hosting and deploy (ADR-015) | Planned |
+| 8d | README, build log write-up, article | Planned |
 
 ## Planned architecture
 
