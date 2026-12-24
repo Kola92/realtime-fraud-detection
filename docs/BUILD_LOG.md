@@ -1455,5 +1455,6 @@ first (ADR-015 Amendment 2):
 - The README explains how to run the project locally, how it's hosted, and how to recover if the
   database is deleted.
 
-Tests: Python 5 new (two lock checks, the `repr`, and the password check on two entry points).
+Tests: Python 6 new (two lock checks, the `repr`, the password check on two entry points, and
+the service's remote-Redis switch not opening the test suite to a remote database).
 

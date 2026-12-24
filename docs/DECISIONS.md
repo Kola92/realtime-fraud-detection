@@ -1513,7 +1513,10 @@ From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Setting
   - `PYTHON_VERSION` 3.13.18, CI's patch version;
   - `FRAUDSVC_HOST=0.0.0.0`;
   - `FRAUDSVC_ALLOW_REMOTE_REDIS=1`, since `Settings` refuses a Redis on another machine without
-    it and the service would exit with status 2;
+    it and the service would exit with status 2. The service needs it because Redis Cloud is
+    remote by design. It is the service's switch only: the test suite's guard is the separate
+    `FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS`, which stays off everywhere, and a test checks that the
+    service's switch alone still stops a pytest session pointed at a remote Redis;
   - `FRAUDSVC_ALLOWED_ORIGINS` set to the Vercel production origin;
   - `REDIS_URL` with `sync: false`, so Render asks Kola for it and it never sits in the repo.
 - **The Redis URL never comes back out.** `Settings.redis_url` is left out of `repr`. A test
