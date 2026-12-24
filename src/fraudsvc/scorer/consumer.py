@@ -41,7 +41,7 @@ from fraudsvc.core.state import (
     ConcurrentUpdateError,
     OutOfOrderEventError,
     UnknownAccountError,
-    to_ms,
+    require_in_order,
 )
 from fraudsvc.core.streams import (
     GROUP,
@@ -280,9 +280,7 @@ class Scorer:
 
             profile = self._store.get_profile(account)
             state = self._store.load(account)
-            if state.last is not None and to_ms(event.occurred_at) < state.last.ts_ms:
-                # Checked before the features, which assume time only moves forward.
-                raise OutOfOrderEventError(f"{account}: event time moved backwards")
+            require_in_order(event, state)  # before the features, as on the in-memory path
             vector = compute_features(event, profile, state)
             verdict = evaluate_rules(event, profile, vector)
             score = self._model.score(vector)

@@ -1236,7 +1236,16 @@ crashing.
   end-to-end tests assert 0.
 - **The out-of-order check runs before the features,** not only in `stage_record()`. The
   feature function assumes time moves forward and raised a math domain error first, which
-  would have been counted as a failure instead of dead-lettered as out of order.
+  would have been counted as a failure instead of dead-lettered as out of order. The in-memory
+  `FeatureExtractor.process` had the same order and the same bug, so both paths now call one
+  helper, `require_in_order()`, after `load()` and before the features (Chat 2, commits 3 to 5
+  review).
+
+**Retrying in place, the three questions (Chat 2, commits 3 to 5 review):**
+- **Problem solved:** per-account order holds through a retry.
+- **Traded away:** a poison message holds up the stream for its 3 tries.
+- **What breaks if changed:** retries come back out of order and are dead-lettered as
+  `out_of_order`.
 
 **Traded away:** a message that fails for a passing reason gets three quick tries, not three
 spaced ones. Dead-lettering is final in v1: nothing replays `txn.dead`.
@@ -1254,6 +1263,10 @@ replaces the provisional D5 ceilings and the Amendment 2 TTLs. Measured with
 events, 297 of them labelled), model trained as in the end-to-end test. A 50 x 60 run (6,475
 events) gave the same commands per event and 2,005 B per account.
 
+**Units:** MiB here is 1,048,576 bytes. Redis Cloud's plan page gives the free database as
+"30 MB" without saying which unit, so this ADR reads it as the smaller, 30,000,000 bytes
+(28.6 MiB), and the 20 MB ceiling (D5) likewise as 20,000,000 bytes (19.07 MiB).
+
 | Measure | Value |
 |---|---|
 | Producer commands per event | 3.13 (MULTI, XADD, EXEC; HSET and EXPIRE for a labelled event) |
@@ -1263,10 +1276,10 @@ events) gave the same commands per event and 2,005 B per account.
 | Scoring time per event (sandbox) | 14.2 ms, most of it scikit-learn scoring one row with 200 trees |
 | Account state, per account | 1,922 B after 20 days, 2,005 B after 60 (bounded by the 24 h window and the recency caps) |
 | Dedupe key / truth hash, each | 136 B / 236 B |
-| `txn.raw` / `txn.scored` / `txn.dead` full at MAXLEN | 3.89 MB / 1.68 MB / 1.04 MB (6.61 MB together) |
-| Dedupe keys at 1 transaction a second, 1 h TTL | 0.47 MB |
-| Truth hashes at 1 transaction a second, 24 h TTL, 6.4% labelled | 1.25 MB |
-| Server baseline `used_memory` | 1.06 MB |
+| `txn.raw` / `txn.scored` / `txn.dead` full at MAXLEN | 3.89 MiB / 1.68 MiB / 1.04 MiB (6.61 MiB together) |
+| Dedupe keys at 1 transaction a second, 1 h TTL | 0.47 MiB |
+| Truth hashes at 1 transaction a second, 24 h TTL, 6.41% labelled | 1.25 MiB |
+| Server baseline `used_memory` | 1.06 MiB |
 | Connections in use | 3 (scorer 2, producer 1) |
 
 Scorer commands by kind, per event: 4 `ZRANGE` (load), about 3.5 `ZADD` and 2.5
@@ -1275,15 +1288,18 @@ Scorer commands by kind, per event: 4 `ZRANGE` (load), about 3.5 `ZADD` and 2.5
 `SET`, `XACK`, `EXEC`, and 0.1 `XREADGROUP`.
 
 **Decisions:**
-- **Demo rate: at most 2 transactions a second,** paced by the producer. At 27.3 commands
-  each plus about 1.5 a second of idle reads (the scorer's 1.03 and the API's blocking reads,
-  to be measured at step 8), 2 a second is about 56 commands a second, inside the 60 a second
-  ceiling (D5) of the 100 ops/sec tier. 1 a second (about 29) is the default.
+- **Demo rate: 1 transaction a second by default,** paced by the producer: about 28 commands
+  a second (27.27 plus the idle scorer's 1.03), well inside the 60 a second ceiling (D5) of
+  the 100 ops/sec tier. **A maximum of 2 a second is provisional until step 8a measures the
+  API's command rate:** at 2 a second the pipeline alone is 2 x 27.27 + 1.03, about 55.6
+  commands a second, which leaves about 4 a second for the API's `txn.scored` reader and the
+  WebSocket side, which don't exist yet.
 - **Demo population: at most 2,000 accounts.** With full streams, dedupe and truth at 1 a
-  second, the dataset is about 12.0 MB for 2,000 accounts plus 1.06 MB of baseline, inside
-  the 20 MB ceiling. 6,000 accounts would be about 20.4 MB, over it.
+  second, 2,000 accounts come to 3.67 MiB of state + 6.61 of streams + 0.47 of dedupe + 1.25
+  of truth + 1.06 of baseline = 13.05 MiB, inside the 19.07 MiB ceiling. 6,000 accounts would
+  be about 20.4 MiB, over it.
 - **TTLs confirmed:** dedupe 1 hour, demo truth 24 hours, evaluation truth none. Together they
-  cost 1.7 MB at 1 a second, so the truth TTL stays at Amendment 3's 24 hours and DATA_MODEL
+  cost 1.7 MiB at 1 a second, so the truth TTL stays at Amendment 3's 24 hours and DATA_MODEL
   needs no Amendment 5. The failure counter's 24 h TTL is negligible (only failing messages).
 - **Connections:** 3 in use against the 10 ceiling. Every service entry point will set
   `max_connections` on its pool when the processes get their entry points at step 8.
@@ -1295,8 +1311,8 @@ Scorer commands by kind, per event: 4 `ZRANGE` (load), about 3.5 `ZADD` and 2.5
 the scorer would save one command per event but adds a cache to keep correct, so it waits
 until the command budget needs it.
 
-**What breaks if changed:** a demo rate over about 2 a second, or idle loops added without
-counting, passes the 100 ops/sec tier's limit; a population near 6,000 accounts or longer
-TTLs pass the 30 MB database; a TTL shorter than the duplicate window lets a late duplicate
-through.
+**What breaks if changed:** a demo rate over 1 a second before 8a measures the API's reads,
+or idle loops added without counting, can pass the 100 ops/sec tier's limit; a population
+near 6,000 accounts or longer TTLs pass the 20 MB ceiling of the 30 MB database; a TTL
+shorter than the duplicate window lets a late duplicate through.
 
