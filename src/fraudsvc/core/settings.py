@@ -34,12 +34,19 @@ KNOWN_VARIABLES = frozenset(
         "FRAUDSVC_SEED",
         "FRAUDSVC_ACCOUNTS",
         "FRAUDSVC_DAYS",
+        "FRAUDSVC_DAILY_EVENT_CAP",
+        "FRAUDSVC_DAILY_MESSAGE_CAP",
+        "FRAUDSVC_DAILY_REST_BYTES",
     }
 )
 
 # Provisional until step 8a commit 5 measures the API's Redis cost (ADR-014 Amendment 4).
 MAX_RATE_PER_S = 2.0
 DEFAULT_PORT = 8000
+# Daily caps that keep the demo inside both providers' 5 GB a month (ADR-015 D3, the budget).
+DAILY_EVENT_CAP = 10_000
+DAILY_MESSAGE_CAP = 50_000
+DAILY_REST_BYTES = 30_000_000
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[3] / "artifacts"
 
 # Connections per process role. The demo process runs api, scorer and producer together.
@@ -64,6 +71,9 @@ class Settings:
     seed: int = 44
     accounts: int = 300
     days: int = 60
+    daily_event_cap: int = DAILY_EVENT_CAP
+    daily_message_cap: int = DAILY_MESSAGE_CAP
+    daily_rest_bytes: int = DAILY_REST_BYTES
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -116,9 +126,20 @@ class Settings:
             seed=_number(env, "FRAUDSVC_SEED", int, 44),
             accounts=_number(env, "FRAUDSVC_ACCOUNTS", int, 300),
             days=_number(env, "FRAUDSVC_DAYS", int, 60),
+            daily_event_cap=_number(env, "FRAUDSVC_DAILY_EVENT_CAP", int, DAILY_EVENT_CAP),
+            daily_message_cap=_number(env, "FRAUDSVC_DAILY_MESSAGE_CAP", int, DAILY_MESSAGE_CAP),
+            daily_rest_bytes=_number(env, "FRAUDSVC_DAILY_REST_BYTES", int, DAILY_REST_BYTES),
         )
         if settings.accounts <= 0 or settings.days <= 0:
             raise SettingsError("FRAUDSVC_ACCOUNTS and FRAUDSVC_DAYS must be positive")
+        caps = {
+            "FRAUDSVC_DAILY_EVENT_CAP": (settings.daily_event_cap, DAILY_EVENT_CAP),
+            "FRAUDSVC_DAILY_MESSAGE_CAP": (settings.daily_message_cap, DAILY_MESSAGE_CAP),
+            "FRAUDSVC_DAILY_REST_BYTES": (settings.daily_rest_bytes, DAILY_REST_BYTES),
+        }
+        for name, (value, ceiling) in caps.items():
+            if not 0 < value <= ceiling:
+                raise SettingsError(f"{name} must be above 0 and at most {ceiling} (ADR-015)")
         return settings
 
 

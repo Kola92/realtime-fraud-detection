@@ -1,10 +1,18 @@
 """Response bodies for the REST API (ADR-016 D1). Every endpoint returns one of these."""
 
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel
 
-from fraudsvc.core.models import ScoredEvent
+from fraudsvc.core.models import (
+    Channel,
+    Currency,
+    FlagReason,
+    Geo,
+    RuleHitOut,
+    ScoredEvent,
+)
 
 
 class Health(BaseModel):
@@ -16,6 +24,27 @@ class Ready(BaseModel):
     redis: bool
     group: bool
     reader: bool
+
+
+class SlimEvent(BaseModel):
+    """A scored event as the WebSocket sends it: without `features`, `feature_schema_hash`,
+    `rules_version` and `model_version`, which are on /api/v1/model (ADR-015 D3)."""
+
+    txn_id: UUID
+    occurred_at: datetime
+    scored_at: datetime
+    account_id: str
+    amount_minor: int
+    currency: Currency
+    merchant_id: str
+    merchant_category: str
+    channel: Channel
+    geo: Geo
+    rule_hits: tuple[RuleHitOut, ...]
+    anomaly_score: float
+    flagged: bool
+    flag_reasons: tuple[FlagReason, ...]
+    score_latency_ms: float
 
 
 class Alerts(BaseModel):
@@ -40,6 +69,7 @@ class Stats(BaseModel):
     last_occurred_at: datetime | None
     invalid_scored: int
     scored_gaps: int
+    demo_limit_reached: bool
 
 
 class MetricsRow(BaseModel):

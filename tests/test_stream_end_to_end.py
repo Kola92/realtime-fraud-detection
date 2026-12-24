@@ -35,7 +35,7 @@ from fraudsvc.scorer.model import LiveModel, anomaly_scores, choose_threshold, f
 
 pytestmark = pytest.mark.redis
 
-PARITY = GeneratorConfig(n_accounts=50, days=20)  # the clean run, under MONITOR
+PARITY = GeneratorConfig(n_accounts=20, days=20)  # the clean run, under MONITOR (Chat 2: 20 x 20)
 CRASH = GeneratorConfig(n_accounts=10, days=20)  # each crash run, to keep CI time down
 TRAIN = GeneratorConfig(n_accounts=200, days=20, seed=43)
 FAST = {"block_ms": 20, "claim_every_ms": 0, "claim_min_idle_ms": 0}

@@ -54,21 +54,28 @@ jobs:
       - name: Ruff
         run: ruff check src tests scripts
       # Speed budget (working contract, 24 Dec 2026): fail at 120 s, refactor trigger at 90 s.
-      # Times the pytest command only; pytest's own exit code comes first.
+      # Times the pytest command only; pytest's own exit code comes first. Both messages print
+      # the configured limits and name the slowest tests from --durations.
       - name: Tests
+        env:
+          FAIL_MS: "120000"
+          WARN_MS: "90000"
         run: |
           start_ns=$(date +%s%N)
           set +e
-          pytest -q -rs --durations=5
-          status=$?
+          pytest -q -rs --durations=5 | tee pytest-output.txt
+          status=${PIPESTATUS[0]}
           set -e
           elapsed_ms=$(( ($(date +%s%N) - start_ns) / 1000000 ))
           elapsed="$((elapsed_ms / 1000)).$(printf '%03d' $((elapsed_ms % 1000)))"
-          echo "pytest took ${elapsed} s (fail at 120 s, refactor trigger at 90 s)"
+          fail_s=$((FAIL_MS / 1000)); warn_s=$((WARN_MS / 1000))
+          slowest=$(grep -E '^[0-9.]+s (call|setup|teardown) ' pytest-output.txt | head -3 \
+            | awk '{print $3 " (" $1 ")"}' | paste -sd ';' - | sed 's/;/; /g' || true)
+          echo "pytest took ${elapsed} s (fail at ${fail_s} s, refactor trigger at ${warn_s} s)"
           if [ "$status" -ne 0 ]; then exit "$status"; fi
-          if [ "$elapsed_ms" -gt 120000 ]; then
-            echo "::error::pytest took ${elapsed} s, over the 120 s budget"
+          if [ "$elapsed_ms" -gt "$FAIL_MS" ]; then
+            echo "::error::pytest took ${elapsed} s, over the ${fail_s} s budget. Slowest: ${slowest}"
             exit 1
-          elif [ "$elapsed_ms" -gt 90000 ]; then
-            echo "::warning::pytest took ${elapsed} s, over the 90 s refactor trigger (test_injection.py module fixtures)"
+          elif [ "$elapsed_ms" -gt "$WARN_MS" ]; then
+            echo "::warning::pytest took ${elapsed} s, over the ${warn_s} s refactor trigger. Slowest: ${slowest}"
           fi
