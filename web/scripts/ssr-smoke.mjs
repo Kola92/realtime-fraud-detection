@@ -1,0 +1,181 @@
+// SSR smoke test (step 8b-4): starts a fake API and the built SSR server, then checks what a
+// server render sends for a healthy API, a 429, a timeout and the static About page.
+// Run after `npm run build`: node scripts/ssr-smoke.mjs
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import http from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const API_PORT = 4810;
+const SSR_PORT = 4811;
+const NORMAL = 'public, s-maxage=300, stale-while-revalidate=600';
+const DEGRADED = 'public, s-maxage=30';
+
+const STATS = {
+  window_events: 480,
+  flagged: 7,
+  flag_rate: 0.0146,
+  by_reason: {},
+  rule_hits: {},
+  score_buckets: [],
+  first_occurred_at: '2026-01-15T10:00:00Z',
+  last_occurred_at: '2026-01-15T11:59:00Z',
+  invalid_scored: 0,
+  scored_gaps: 0,
+  demo_limit_reached: false,
+  simulated_time: true,
+  pass: 1,
+};
+const MODEL = {
+  version: 'smoke',
+  threshold: 0.573,
+  n_estimators: 200,
+  max_samples: 256,
+  seed: 1,
+  feature_schema_hash: 'x',
+  train_start: '2026-01-01',
+  validation_start: '2026-01-31',
+  test_start: '2026-02-14',
+  test_end: '2026-03-05',
+  offline_metrics: null,
+  metrics_note: '',
+};
+
+// The fake API: `mode` decides how /api/v1/* answers; every request and upgrade is counted.
+let mode = 'ok';
+const hits = { stats: 0, model: 0, alerts: 0, upgrades: 0 };
+const api = http.createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  const key = path.split('/').pop();
+  if (key in hits) hits[key] += 1;
+  if (mode === 'slow') await sleep(2500);
+  if (mode === '429') {
+    res.writeHead(429).end('budget');
+    return;
+  }
+  const body = key === 'stats' ? STATS : key === 'model' ? MODEL : { count: 0, events: [] };
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+});
+api.on('upgrade', (_req, socket) => {
+  hits.upgrades += 1;
+  socket.destroy();
+});
+await new Promise((resolve) => api.listen(API_PORT, '127.0.0.1', resolve));
+
+const ssr = spawn(process.execPath, ['dist/web/server/server.mjs'], {
+  env: { ...process.env, PORT: String(SSR_PORT), FRAUDSVC_API_URL: `http://127.0.0.1:${API_PORT}` },
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+
+const results = [];
+function check(label, ok, detail = '') {
+  results.push(ok);
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  (${detail})` : ''}`);
+}
+
+async function get(path) {
+  const started = Date.now();
+  const res = await fetch(`http://localhost:${SSR_PORT}${path}`);
+  return { res, html: await res.text(), ms: Date.now() - started };
+}
+
+function inlineScriptsHashed(html, csp) {
+  const bodies = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+    .filter(([, attrs]) => !/\ssrc=/.test(attrs) && !/type="application\/json"/.test(attrs))
+    .map(([, , body]) => body);
+  const missing = bodies.filter(
+    (b) => !csp.includes(`'sha256-${createHash('sha256').update(b).digest('base64')}'`),
+  );
+  return { count: bodies.length, missing: missing.length };
+}
+
+try {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      await fetch(`http://localhost:${SSR_PORT}/about`);
+      break;
+    } catch {
+      await sleep(200);
+    }
+  }
+
+  // 1. A healthy API: stats and model in the HTML, the normal cache, the security headers.
+  mode = 'ok';
+  let { res, html } = await get('/');
+  const csp = res.headers.get('content-security-policy') ?? '';
+  check(
+    'healthy: 200 and rendered on the server',
+    res.status === 200 && html.includes('ng-server-context="ssr"'),
+  );
+  check('healthy: the stats are in the HTML', html.includes('>480<') && html.includes('200 trees'));
+  check(
+    'healthy: normal cache',
+    res.headers.get('cache-control') === NORMAL,
+    res.headers.get('cache-control'),
+  );
+  check('headers: nosniff', res.headers.get('x-content-type-options') === 'nosniff');
+  check(
+    'headers: referrer policy',
+    res.headers.get('referrer-policy') === 'strict-origin-when-cross-origin',
+  );
+  check('headers: no x-powered-by', res.headers.get('x-powered-by') === null);
+  check("CSP: frame-ancestors 'none'", csp.includes("frame-ancestors 'none'"));
+  check(
+    'CSP: connect-src is the site and the API only',
+    /connect-src 'self' http:\/\/127\.0\.0\.1:4810 ws:\/\/127\.0\.0\.1:4810(;|$)/.test(csp),
+    csp.match(/connect-src[^;]*/)?.[0],
+  );
+  check("CSP: no 'unsafe-inline' for scripts", !/script-src[^;]*'unsafe-inline'/.test(csp));
+  const scripts = inlineScriptsHashed(html, csp);
+  check(
+    'CSP: every inline script is allowed by its hash',
+    scripts.count > 0 && scripts.missing === 0,
+    `${scripts.count} inline scripts`,
+  );
+  check('no page text shows a runtime version', !/Node v\d/.test(html));
+
+  // 2. The API answers 429: the page renders, says paused, and is cached for 30 s only.
+  mode = '429';
+  ({ res, html } = await get('/'));
+  check('429: 200 with the page', res.status === 200 && html.includes('Real-time fraud detection'));
+  check('429: says live data is paused', html.includes('Live data is paused until 00:00 UTC'));
+  check(
+    '429: short cache, no stale',
+    res.headers.get('cache-control') === DEGRADED,
+    res.headers.get('cache-control'),
+  );
+
+  // 3. The API doesn't answer within 1.5 s: the page renders with the waking line, quickly.
+  mode = 'slow';
+  let ms;
+  ({ res, html, ms } = await get('/'));
+  check(
+    'timeout: 200 with the waking line',
+    res.status === 200 && html.includes('Waking the demo server'),
+  );
+  check('timeout: rendered within 2.4 s', ms < 2400, `${ms} ms`);
+  check(
+    'timeout: short cache, no stale',
+    res.headers.get('cache-control') === DEGRADED,
+    res.headers.get('cache-control'),
+  );
+
+  // 4. The About page gets the normal cache and the headers.
+  mode = 'ok';
+  ({ res } = await get('/about'));
+  check(
+    'about: normal cache and CSP',
+    res.headers.get('cache-control') === NORMAL && !!res.headers.get('content-security-policy'),
+  );
+
+  // 5. The server render never asked for alerts and never opened a socket (decision A).
+  check('server never fetched alerts', hits.alerts === 0, `alerts ${hits.alerts}`);
+  check('server never opened a WebSocket', hits.upgrades === 0, `upgrades ${hits.upgrades}`);
+} finally {
+  ssr.kill();
+  api.close();
+}
+
+const passed = results.filter(Boolean).length;
+console.log(`\n${passed}/${results.length} checks passed`);
+process.exit(passed === results.length ? 0 : 1);

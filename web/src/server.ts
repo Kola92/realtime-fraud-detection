@@ -5,27 +5,63 @@ import {
   writeResponseToNodeResponse,
 } from '@angular/ssr/node';
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
 const app = express();
-const angularApp = new AngularNodeAppEngine();
+// No runtime version in the headers (8b-1 spike review, item 4).
+app.disable('x-powered-by');
+
+// Vercel's edge sets these two; Angular then builds https URLs with the real host. Every
+// other forwarded header stays untrusted (8b-1 spike review, carried to 8b-4).
+const angularApp = new AngularNodeAppEngine({
+  trustProxyHeaders: ['x-forwarded-proto', 'x-forwarded-host'],
+});
+
+/** The API's http and ws origins, from the same variable the app reads (api-config.ts). */
+export function apiOrigins(apiUrl: string | undefined): string[] {
+  const url = new URL(apiUrl || 'http://localhost:8000');
+  const ws = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return [url.origin, `${ws}//${url.host}`];
+}
 
 /**
- * Example Express Rest API endpoints can be defined here.
- * Uncomment and define endpoints as necessary.
- *
- * Example:
- * ```ts
- * app.get('/api/{*splat}', (req, res) => {
- *   // Handle API request
- * });
- * ```
+ * Security headers for a rendered page (8b plan review, change 4). Scripts are limited to the
+ * site's own files plus the exact inline scripts this render produced, by hash, so the policy
+ * holds on a CDN-cached page as well as a fresh one (a nonce would be cached with the page).
+ * Angular's component styles are inline, so styles allow 'unsafe-inline'.
  */
+export function securityHeaders(html: string, apiUrl: string | undefined): Record<string, string> {
+  const hashes = new Set<string>();
+  for (const match of html.matchAll(/<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script>/g)) {
+    const { attrs = '', body = '' } = match.groups ?? {};
+    if (/\ssrc=/.test(attrs) || /type="application\/json"/.test(attrs)) {
+      continue;
+    }
+    hashes.add(`'sha256-${createHash('sha256').update(body).digest('base64')}'`);
+  }
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' ${[...hashes].join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `connect-src 'self' ${apiOrigins(apiUrl).join(' ')}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; ');
+  return {
+    'Content-Security-Policy': csp,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  };
+}
 
 /**
- * Serve static files from /browser
+ * Serve static files from /browser (locally; on Vercel the CDN serves them).
  */
 app.use(
   express.static(browserDistFolder, {
@@ -36,24 +72,29 @@ app.use(
 );
 
 /**
- * Handle all other requests by rendering the Angular application.
+ * Render every other request with Angular, then add the security headers.
  */
-// Vercel's CDN keeps a rendered page for 5 minutes and serves it stale for 10 more while it
-// renders a fresh one, so the server renders at most about once per 5 minutes per region
-// (step 8b plan, section 2.2).
-export const PAGE_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
-
 app.use((req, res, next) => {
   angularApp
     .handle(req)
-    .then((response) => {
+    .then(async (response) => {
       if (!response) {
         return next();
       }
-      if (response.status === 200) {
-        response.headers.set('Cache-Control', PAGE_CACHE_CONTROL);
+      if (!(response.headers.get('Content-Type') ?? '').startsWith('text/html')) {
+        return writeResponseToNodeResponse(response, res);
       }
-      return writeResponseToNodeResponse(response, res);
+      const html = await response.text();
+      const headers = new Headers(response.headers);
+      for (const [name, value] of Object.entries(
+        securityHeaders(html, process.env['FRAUDSVC_API_URL']),
+      )) {
+        headers.set(name, value);
+      }
+      return writeResponseToNodeResponse(
+        new Response(html, { status: response.status, statusText: response.statusText, headers }),
+        res,
+      );
     })
     .catch(next);
 });

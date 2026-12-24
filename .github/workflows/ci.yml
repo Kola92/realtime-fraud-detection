@@ -167,6 +167,10 @@ jobs:
         run: npx ng test --watch=false
       - name: Build
         run: npm run build
+      # Server render against a fake API: cache times, security headers, no server-side
+      # alerts fetch or socket (8b plan review, changes 2 and 4).
+      - name: SSR smoke test
+        run: node scripts/ssr-smoke.mjs
       - name: Time budget
         env:
           FAIL_MS: "180000"

@@ -23,9 +23,9 @@ recovery). Not built yet: the API, the WebSocket, the Angular dashboard and the 
 | 5 | Fraud scenarios, legitimate twins, truth store | Done |
 | 6 | Isolation Forest training, evaluation, ablation | Done |
 | 7 | Redis state store, CI, Redis Streams pipeline, crash tests, measurement | Done |
-| 8a | FastAPI with Swagger, the `txn.scored` reader, WebSocket fan-out, entry points | In progress |
-| 8b | Angular SSR dashboard | Next |
-| 8c | Hosting and deploy (ADR-015) | Planned |
+| 8a | FastAPI with Swagger, the `txn.scored` reader, WebSocket fan-out, entry points | Done |
+| 8b | Angular SSR dashboard on Vercel (ADR-017) | In review |
+| 8c | Hosting and deploy (ADR-015) | Next |
 | 8d | README, build log write-up, article | Planned |
 
 ## Planned architecture

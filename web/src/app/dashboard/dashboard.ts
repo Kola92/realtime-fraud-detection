@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   PLATFORM_ID,
+  RESPONSE_INIT,
   afterNextRender,
   computed,
   effect,
@@ -24,6 +25,7 @@ import {
   utcTime,
 } from './format';
 import { ScoreChart } from './score-chart';
+import { DEGRADED_CACHE_CONTROL } from '../cache-policy';
 
 const ALERTS_SHOWN = 50;
 
@@ -58,7 +60,10 @@ export class Dashboard {
   readonly alerts = computed(() => {
     const seen = new Set<string>();
     const out: SlimEvent[] = [];
-    const live = this.feed.events().map((e) => e.event).filter((e) => e.flagged);
+    const live = this.feed
+      .events()
+      .map((e) => e.event)
+      .filter((e) => e.flagged);
     for (const e of [...live, ...(ok(this.restAlerts())?.events ?? [])]) {
       if (!seen.has(e.txn_id)) {
         seen.add(e.txn_id);
@@ -86,7 +91,10 @@ export class Dashboard {
     const local = this.now() ? ` (${localTimeOfNextUtcMidnight(this.now()!)} your time)` : '';
     switch (this.feed.status()) {
       case 'limit':
-        return { text: `Today's demo limit is reached. It starts again at 00:00 UTC${local}.`, retry: false };
+        return {
+          text: `Today's demo limit is reached. It starts again at 00:00 UTC${local}.`,
+          retry: false,
+        };
       case 'full':
         return { text: 'The demo is full right now.', retry: true };
       case 'gave-up':
@@ -113,6 +121,15 @@ export class Dashboard {
       this.feed.connect();
     });
     inject(DestroyRef).onDestroy(() => this.feed.disconnect());
+    // On the server: if the fetch for stats or the model failed, the CDN keeps this page for
+    // 30 s only (8b plan review, change 2).
+    const responseInit = inject(RESPONSE_INIT, { optional: true });
+    effect(() => {
+      const results = [this.stats(), this.model()];
+      if (responseInit && results.some((r) => r !== null && r.kind !== 'ok')) {
+        setHeader(responseInit, 'Cache-Control', DEGRADED_CACHE_CONTROL);
+      }
+    });
     // A new pass clears the alerts taken from REST; the reader cleared its window too.
     let pass = 1;
     effect(() => {
@@ -152,7 +169,14 @@ export class Dashboard {
 const WAKING =
   'Waking the demo server. It sleeps when nobody is watching and takes up to a minute.';
 
+function setHeader(init: ResponseInit, name: string, value: string): void {
+  if (init.headers instanceof Headers) {
+    init.headers.set(name, value);
+  } else {
+    init.headers = { ...(init.headers as Record<string, string> | undefined), [name]: value };
+  }
+}
+
 function ok<T>(result: Result<T> | null): T | null {
   return result?.kind === 'ok' ? result.value : null;
 }
-
