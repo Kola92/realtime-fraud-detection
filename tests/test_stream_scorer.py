@@ -110,6 +110,20 @@ def test_one_message_is_scored_stored_marked_and_acked_together(env):
     assert 0 < client.ttl(names.dedupe(event.txn_id)) <= consumer_module.DEDUPE_TTL_S
 
 
+def test_the_pass_field_is_copied_and_its_absence_is_not_an_error(env):
+    """The demo's pass rides on txn.raw and is copied to txn.scored; an entry without it (the
+    plain producer) is scored normally and its scored entry has none (DATA_MODEL section 1)."""
+    client, names, _store, scorer = env
+    plain, marked = make_event(n=1), make_event(n=2)
+    publish(client, names, plain)
+    client.xadd(names.raw, {**encode_event(marked), "pass": "3"})
+    while scorer.poll_once():
+        pass
+    fields = [f for _, f in client.xrange(names.scored)]
+    assert [f.get(b"pass") for f in fields] == [None, b"3"]
+    assert client.xlen(names.dead) == 0
+
+
 def test_a_duplicate_from_the_producer_is_scored_once_and_both_entries_acked(env):
     client, names, store, scorer = env
     event = make_event(n=1)

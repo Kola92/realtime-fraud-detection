@@ -40,13 +40,15 @@ KNOWN_VARIABLES = frozenset(
     }
 )
 
-# Provisional until step 8a commit 5 measures the API's Redis cost (ADR-014 Amendment 4).
-MAX_RATE_PER_S = 2.0
+# Measured in step 8a commit 5 (ADR-014 Amendment 6): 60 ops/sec leaves room for about 1.8 events
+# a second after the idle loops and the API, so 1.5 keeps a margin.
+MAX_RATE_PER_S = 1.5
 DEFAULT_PORT = 8000
-# Daily caps that keep the demo inside both providers' 5 GB a month (ADR-015 D3, the budget).
-DAILY_EVENT_CAP = 10_000
-DAILY_MESSAGE_CAP = 50_000
-DAILY_REST_BYTES = 30_000_000
+# Daily caps that keep the demo inside both providers' 5 GB a month with room for MedTrack on the
+# same Render workspace (ADR-015 D3 and the budget, as measured in step 8a commit 5).
+DAILY_EVENT_CAP = 5_000
+DAILY_MESSAGE_CAP = 30_000
+DAILY_REST_BYTES = 15_000_000
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[3] / "artifacts"
 
 # Connections per process role. The demo process runs api, scorer and producer together.

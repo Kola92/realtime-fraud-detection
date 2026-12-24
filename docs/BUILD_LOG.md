@@ -1083,3 +1083,38 @@ into pass 2 and checks the reader holds only pass-2 events and reports pass 2, a
 
 **Laptop:** `tests/test_check_model.py` (4 tests) and the 4 unmarked tests in
 `tests/test_demo_seed.py` run there. The process tests need Redis.
+
+## Entry 30: The demo measured, and the caps lowered (step 8a, commit 5)
+
+Chat 2 passed 4a and 4b. Kola's laptop run on `cec3b28` matched (276 passed, 90 skipped).
+
+**`scripts/measure_demo.py`** runs the real demo pieces against a local Redis and prints what they
+cost: seeding, idle, per event, the API with 10 viewers, WebSocket and REST sizes, and the month
+at the caps per provider. Its numbers are ADR-014 Amendment 6.
+
+**What the measurement changed:**
+1. **The caps were too high.** At 10,000 events, 50,000 viewer messages and 30 MB of REST a day,
+   the worst month came to 4.09 GB out of Render. That would leave MedTrack, on the same
+   workspace's 5 GB, under 1 GB. Lowered to 5,000, 30,000 and 15 MB: 2.38 GB out of Render, 2.66
+   GB through Redis Cloud.
+2. **The producer polled too often.** It checked `demo:active` on every event and every second
+   while idle, about 1 command a second of the idle cost. It now checks every 5 s, which took
+   idle from 1.97 to 1.13 commands a second.
+3. **The maximum rate is 1.5 events a second,** replacing the provisional 2. The Redis tier allows
+   1.84 after idle and the API; CPU allows about 9.
+
+ADR-015 stays **Proposed**. Its budget table now has the measured numbers, but whether 2.38 GB
+fits depends on MedTrack's share of the workspace's 5 GB, and that needs Kola's Render billing
+numbers.
+
+**Chat 2's three follow-ups:**
+- The crash-after-event-5 test now also checks every `txn_id` is scored exactly once.
+- **An entry without `pass` counts as pass 1.** The reader defaults to 1, so an unmarked stream
+  reports pass 1 and isn't cleared when a pass-1 entry follows. The scorer writes no `pass` when
+  the raw entry has none. DATA_MODEL section 1 says so. Two new tests: the scorer copies `pass`
+  and scores an unmarked entry without a dead letter; the reader treats missing and "1" as the
+  same pass and clears on "2".
+- **The guard for `demo/memory_redis.py`** is
+  `tests/test_demo_seed.py::test_seeded_keys_are_byte_for_byte_what_record_writes`. It is marked
+  `redis`, so CI runs it on every commit and fails the session if it skips. If the stand-in ever
+  orders, trims or encodes differently from Redis, that test fails.

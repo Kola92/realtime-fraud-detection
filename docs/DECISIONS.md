@@ -1354,23 +1354,28 @@ event from `INFO stats` `total_net_input_bytes` and `total_net_output_bytes`: pr
 receives is what the API host sends: 3,449 B per event outbound from Render. The full
 `ScoredEvent` is about 768 B of JSON; without `features` and the three version fields, 479 B.
 
-**Budget, 30 days, at most (both providers):**
+**Budget, 30 days, measured in step 8a commit 5** (`scripts/measure_demo.py`, ADR-014
+Amendment 6), at the caps of D3 and in the worst case of the service awake all month:
 
-| Traffic | Render outbound (5 GB) | Redis Cloud network (5 GB) |
+| Traffic | Render outbound (5 GB a workspace) | Redis Cloud network (5 GB) |
 |---|---|---|
-| Producer and scorer at 10,000 events a day | 1.03 GB | 1.58 GB |
-| Viewer messages, at most 50,000 a day of the slim event (about 540 B with its envelope) | 0.81 GB | 0 |
-| Idle polling while awake (at most about 744 h) | about 0.2 GB | 0.39 GB |
-| REST responses, at most 30 MB a day after gzip (step 8a commit 4a) | 0.9 GB | 0 |
-| **Total, at most** | **about 2.9 GB** | **about 2.0 GB** |
+| Producer and scorer, 5,000 events a day (4,711 B to Redis and 2,142 B back per event) | 0.71 GB | 1.03 GB |
+| Idle loops and the API's own Redis traffic, awake all month (258 B/s to Redis, 370 B/s back) | 0.67 GB | 1.63 GB |
+| Viewer messages, 30,000 a day at 620 B each | 0.56 GB | 0 |
+| REST responses, 15 MB a day after gzip | 0.45 GB | 0 |
+| **Total, at most** | **2.38 GB** | **2.66 GB** |
 
-The REST budget is a global daily count of response bytes after compression, kept in memory,
-flushed to Redis every 30 s and reset at 00:00 UTC; past it every REST path except `/health` and
-`/ready` answers 429 (ADR-016 D10). It exists because the WebSocket caps don't cover REST, and
-a script calling a large endpoint in a loop could otherwise use Render's month in hours.
+The first draft's caps (10,000 events, 50,000 messages, 30 MB of REST a day) measured 4.09 GB
+out of Render, which would leave MedTrack, on the same workspace, under 1 GB; the caps were
+lowered in commit 5. The REST budget is a global daily count of response bytes after
+compression, kept in memory, flushed to Redis every 30 s and reset at 00:00 UTC; past it every
+REST path except `/health` and `/ready` answers 429 (ADR-016 D10). It exists because the
+WebSocket caps don't cover REST.
 
-Commit 5 of step 8a measures the real figures, both directions, per provider, including the
-API's reads.
+**Still open before this ADR is Accepted:** Render's 5 GB is per workspace and MedTrack shares it.
+The 2.38 GB above fits only if MedTrack uses under about 2 GB a month with margin. Kola's Render
+billing numbers (this month's free hours, outbound bandwidth, and whether a payment method is
+on file) decide it; if they don't leave room, the caps come down again first.
 
 **Decision:**
 
@@ -1388,8 +1393,8 @@ API's reads.
   waking up and retries the socket with exponential backoff (1, 2, 4, 8 s, capped at 30 s). A
   tab costs hours only while it is connected: when a daily cap is reached (D3) every viewer is
   disconnected, so a forgotten tab can't keep the service awake all day.
-- **D3. The producer runs only while someone watches, under two daily caps:** at most 10,000
-  events a UTC day (2 h 47 min of viewing at 1 a second) and at most 50,000 messages a day to
+- **D3. The producer runs only while someone watches, under two daily caps:** at most 5,000
+  events a UTC day (1 h 23 min of viewing at 1 a second) and at most 30,000 messages a day to
   viewers, snapshot events included, counted in Redis so a restart doesn't reset them. At
   either cap the server sends `{"type":"limit"}` to every viewer and closes; until the next UTC
   day a new viewer gets the snapshot and is closed, and the client does not reconnect after
@@ -1432,6 +1437,7 @@ API's reads.
 | Render Key Value instead of Redis Cloud | Rejected: one free instance per workspace, already used by MedTrack (ADR-014) |
 | Producer at 1 a second around the clock | Rejected: 13.7 GB a month of Redis traffic and about 9 GB from Render, each against a 5 GB limit |
 | 20,000 events a day and 50 viewers (first draft) | Rejected in review: Render's own 5 GB outbound limit was missed (mistakes row 23) |
+| 10,000 events, 50,000 messages and 30 MB of REST a day (4a) | Lowered in commit 5: measured at 4.09 GB a month out of Render |
 
 **Traded away:** the first visitor after a quiet spell waits about a minute. Scoring runs only
 while someone watches, so there is no history from quiet periods. One process shares 0.1 CPU
@@ -1505,8 +1511,8 @@ must not let Redis traffic grow with the number of viewers, and must never touch
   and rule hits, and the offline metrics as a static model card. A live evaluation view would
   need its own ADR.
 - **D10. REST is gzipped and has a daily byte budget** (step 8a commit 4a, Chat 2's review of
-  the addendum): `GZipMiddleware` for responses over 500 bytes, and a global budget of 30 MB a
-  UTC day counted after compression (ADR-015's budget table). Middleware order, innermost
+  the addendum): `GZipMiddleware` for responses over 500 bytes, and a global budget of 15 MB a
+  UTC day (30 MB in 4a, lowered in commit 5) counted after compression (ADR-015's budget table). Middleware order, innermost
   first: gzip, the budget, then CORS, so a 429 still carries the CORS header. Per-IP limits
   behind Render's proxy depend on `X-Forwarded-For` and wait until the demo is actually abused.
 - **D11. The demo's pass number** (step 8a commit 4b, Chat 2's addendum review, 3B). At the end
@@ -1542,7 +1548,11 @@ commands, half an hour at the tier's 100 ops/sec.
 - Seeding replays the warm-up events through `RedisStateStore`'s own code against an
   in-memory stand-in (`demo/memory_redis.py`), then writes only each account's final keys:
   about 2,600 commands for 300 accounts. A test checks the keys are byte for byte what
-  `record()` writes.
+  `record()` writes. **Why not write `AccountState` directly** (the addendum's first plan): the
+  in-memory state keeps `(ts, amount)` pairs, but the `txns` members in Redis are
+  `txn_id:amount`, so its bytes could never match; running the same `_stage` code against the
+  stand-in is what makes parity possible. The parity test (`tests/test_demo_seed.py`, marked
+  `redis`, so CI enforces it) is the guard that keeps the stand-in's eight commands honest.
 - **It is the one writer of account state besides the scorer's step,** and it runs in the
   scorer's own thread: after the lease is acquired, before the scorer's loop polls, and at the
   loop after a backlog of 0. Every batch is fenced (WATCH the lease, check the token, MULTI,
@@ -1563,3 +1573,39 @@ nothing published.
 writers. Unpaced seeding sends about 2,600 commands in a burst against a 100 ops/sec tier.
 Setting the cursor before the state lets a crash leave a cursor over missing accounts. Keeping
 the dedupe marks at the loop drops the whole next pass as duplicates.
+
+### ADR-014 Amendment 6: the demo measured, the maximum rate and the caps (24 Dec 2026)
+
+Measured with `scripts/measure_demo.py` on the sandbox's Redis 7.0.15, with the trained
+200-tree model and the demo timeline (300 accounts, 9,711 warm-up and 32,107 live events):
+
+| Measure | Value |
+|---|---|
+| Seeding | 2,611 commands in 43.0 s (60.7 a second, paced); 0.69 MB to Redis, 0.04 MB back |
+| Idle, nobody watching (scorer loop, producer polling every 5 s) | 1.13 commands a second; 129 B/s to Redis, 67 B/s back |
+| Per published event, demo producer and scorer | 31.24 commands; 4,711 B to Redis, 2,142 B back |
+| API with 10 viewers and 1 event a second | 1.33 commands a second; about 129 B/s to Redis, 303 B/s back |
+| WebSocket | 620 B per event message; 27.8 KB per snapshot of 50 |
+| REST, gzipped | alerts 3,424 B (31,504 plain); stats 298 B; model 596 B; `/openapi.json` 2,474 B; `/docs` 536 B |
+| Scoring time | 11.7 ms in the sandbox, so about 117 ms at Render's 0.1 CPU: about 9 events a second by CPU |
+
+Per event is 4 commands more than Amendment 4's 27.27: the demo producer's cursor `SET`, the
+daily count's `INCR` and `EXPIRE`, and the `pass` field. The producer checks `demo:active` once
+every 5 s, not on every event; checking it on every event, and every second while idle, cost 1
+command a second more.
+
+**Decisions:**
+- **Maximum rate 1.5 events a second,** replacing the provisional 2: 60 ops/sec, less 1.13 idle
+  and 1.33 for the API, divided by 31.24, gives 1.84; 1.5 keeps a margin. The default stays 1 a
+  second. CPU allows about 9.
+- **Caps lowered** to 5,000 events, 30,000 viewer messages and 15 MB of REST a UTC day, so the
+  worst month is 2.38 GB out of Render and 2.66 GB through Redis Cloud (ADR-015's budget table).
+- **The producer polls `demo:active` and the daily cap every 5 s** while it can't publish, so
+  the first event after a quiet spell can take up to 5 s.
+
+**Traded away:** half the daily viewing time of the first caps (about 1 h 23 min of events at 1 a
+second), to leave room for MedTrack on the same Render workspace.
+
+**What breaks if changed:** a rate over 1.5 a second, or a new idle loop, can pass the 60
+ops/sec ceiling; caps raised without Kola's Render usage can stop every service on the
+workspace for the rest of the month.

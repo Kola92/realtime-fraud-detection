@@ -140,7 +140,7 @@ class Hub:
             viewer.close_code = CLOSE_LIMIT
         viewer.kicked.set()
 
-    def broadcast(self, entry_id: str, event: ScoredEvent, pass_number: int | None = None) -> None:
+    def broadcast(self, entry_id: str, event: ScoredEvent, pass_number: int = 1) -> None:
         """Called by the reader for every validated event. Synchronous: it can't wait."""
         if not self.viewers:
             return

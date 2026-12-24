@@ -19,6 +19,9 @@ demo's timeline the event belongs to. The scorer copies it from a txn.raw
 entry onto the txn.scored entry it writes, and the API clears its windows
 when it changes (step 8a commit 4b, ADR-016 D11). It is outside the payload,
 so neither `TransactionEvent` nor `ScoredEvent` changes and `v` stays 1.
+**An entry without `pass` counts as pass 1**: the plain `fraudsvc.producer`
+path and any entry written before the field existed have none. The scorer
+then writes none on the txn.scored entry, and the reader reads that as 1.
 
 ## 2. TransactionEvent (txn.raw, v=1)
 

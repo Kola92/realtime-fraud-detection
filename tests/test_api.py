@@ -209,6 +209,32 @@ def test_a_trim_past_the_reader_counts_one_gap(redis_client, redis_prefix):
     assert [e.txn_id.int - 1 for _, e in reader.events][-3:] == [12, 13, 14]
 
 
+@pytest.mark.redis
+def test_entries_without_a_pass_count_as_pass_one_and_a_new_pass_clears(redis_client, redis_prefix):
+    names = StreamNames(redis_prefix)
+    for i in range(3):
+        add(redis_client, names, scored(i, flagged=True))  # no pass field
+    redis_client.xadd(names.scored, {"v": "1", "pass": "1", "payload": scored(3).model_dump_json()})
+
+    async def scenario():
+        client = async_client()
+        reader = ScoredReader(client, names, block_ms=50)
+        await reader.backfill()
+        first = (reader.pass_number, len(reader.events), len(reader.alerts))
+        redis_client.xadd(
+            names.scored, {"v": "1", "pass": "2", "payload": scored(4).model_dump_json()}
+        )
+        await reader.read_once()
+        await client.aclose()
+        return first, reader
+
+    first, reader = run(scenario())
+    assert first == (1, 4, 3)  # missing and "1" are the same pass: nothing was cleared
+    assert reader.pass_number == 2
+    assert [e.txn_id.int - 1 for _, e in reader.events] == [4]
+    assert len(reader.alerts) == 0
+
+
 class FlakyClient:
     """Passes everything to a real client, but the first `failures` XREADs raise."""
 
@@ -341,7 +367,7 @@ def test_stats_count_the_window(api):
     assert sum(b["count"] for b in body["score_buckets"]) == 40
     assert body["first_occurred_at"].startswith("2026-01-15T12:00:00")
     assert (body["invalid_scored"], body["scored_gaps"]) == (0, 0)
-    assert body["simulated_time"] is True and body["pass"] is None
+    assert body["simulated_time"] is True and body["pass"] == 1  # no pass field: pass 1
 
 
 @pytest.mark.redis

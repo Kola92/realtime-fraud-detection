@@ -72,7 +72,7 @@ class Stats(BaseModel):
     scored_gaps: int
     demo_limit_reached: bool
     simulated_time: bool = True  # event times are the generator's, January 2026 onwards
-    pass_number: int | None = Field(default=None, serialization_alias="pass")
+    pass_number: int = Field(default=1, serialization_alias="pass")
 
 
 class MetricsRow(BaseModel):
