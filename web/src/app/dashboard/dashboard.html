@@ -83,9 +83,10 @@
     </span>
     <span class="hint">
       @if (latency().p99 !== null) {
-        p99 {{ latency().p99!.toFixed(1) }} ms ·
+        p99 {{ latency().p99!.toFixed(1) }} ms · last {{ latency().n }} events
+      } @else {
+        from the live feed
       }
-      last {{ latency().n }} events
     </span>
   </div>
 </section>
@@ -146,8 +147,7 @@
             <tr>
               <th scope="col">Time</th>
               <th scope="col" class="num">Amount</th>
-              <th scope="col">Merchant</th>
-              <th scope="col" class="hide-sm">Channel</th>
+              <th scope="col">Merchant and channel</th>
               <th scope="col">Score</th>
             </tr>
           </thead>
@@ -165,11 +165,12 @@
                   </button>
                 </td>
                 <td class="num">{{ money(item.event.amount_minor, item.event.currency) }}</td>
-                <td>
-                  {{ category(item.event.merchant_category) }}
-                  <span class="muted"> · {{ item.event.geo.city }}</span>
+                <td class="what">
+                  <span class="merchant">{{ category(item.event.merchant_category) }}</span>
+                  <span class="muted small"
+                    >{{ channel(item.event.channel) }} · {{ item.event.geo.city }}</span
+                  >
                 </td>
-                <td class="hide-sm">{{ channel(item.event.channel) }}</td>
                 <td>
                   <span class="score">
                     <span class="bar"

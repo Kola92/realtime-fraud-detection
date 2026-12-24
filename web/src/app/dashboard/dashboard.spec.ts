@@ -387,4 +387,75 @@ describe('Dashboard', () => {
     const el = await render(setup());
     expect(text(el.querySelector('.status'))).toBe('Live');
   });
+
+  it('keeps the sample label for the whole visit, with nothing to dismiss it', async () => {
+    const t = setup({ sample: true, events: [{ id: '1-0', event: event(1) }] });
+    const el = await render(t);
+    const banner = () => el.querySelector('.sample-banner');
+    expect(banner()?.querySelector('button')).toBeNull();
+    // A full playback pass: the feed clears and starts again.
+    t.feed.pass.set(2);
+    t.feed.events.set([]);
+    await t.fixture.whenStable();
+    t.feed.events.set([{ id: '2-0', event: event(2) }]);
+    await t.fixture.whenStable();
+    expect(text(banner())).toContain('Sample data.');
+    expect(text(el.querySelector('.status'))).toBe('Sample data');
+  });
+
+  describe('the detail panel as a dialog', () => {
+    async function openFromRow() {
+      const t = setup({ events: [{ id: '1-0', event: event(1) }] });
+      const el = await render(t);
+      const opener = el.querySelector<HTMLButtonElement>('.row-btn')!;
+      document.body.appendChild(t.fixture.nativeElement);
+      opener.focus();
+      opener.click();
+      await t.fixture.whenStable();
+      return { t, el, opener, dialog: el.querySelector<HTMLElement>('app-event-detail')! };
+    }
+
+    it('is a modal dialog named by its heading, and takes focus', async () => {
+      const { dialog } = await openFromRow();
+      expect(dialog.getAttribute('role')).toBe('dialog');
+      expect(dialog.getAttribute('aria-modal')).toBe('true');
+      const heading = dialog.querySelector(`#${dialog.getAttribute('aria-labelledby')}`);
+      expect(heading?.tagName).toBe('H2');
+      expect(document.activeElement).toBe(dialog.querySelector('.x'));
+    });
+
+    it('keeps Tab inside the panel', async () => {
+      const { dialog } = await openFromRow();
+      const close = dialog.querySelector<HTMLButtonElement>('.x')!;
+      close.focus();
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      close.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(close);
+      const back = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      close.dispatchEvent(back);
+      expect(back.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(close);
+    });
+
+    it('gives focus back to the row that opened it when it closes', async () => {
+      const { t, el, opener } = await openFromRow();
+      el.querySelector<HTMLButtonElement>('app-event-detail .x')!.click();
+      await t.fixture.whenStable();
+      expect(el.querySelector('app-event-detail')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it('closes with Escape', async () => {
+      const { t, el } = await openFromRow();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await t.fixture.whenStable();
+      expect(el.querySelector('app-event-detail')).toBeNull();
+    });
+  });
 });

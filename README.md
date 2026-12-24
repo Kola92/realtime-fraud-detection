@@ -51,6 +51,12 @@ about 28 percent of accounts, far more than any real bank sees. That is
 deliberate: it gives each fraud scenario around a hundred instances, so
 per-scenario recall means something (ADR-012).
 
+**The sample-data page (`/sample`) is not live.** It plays back 420 scored
+events recorded from the local demo (seed 44, 300 accounts, 1.5 events a
+second) in your browser, with no server behind it, and says so on the page.
+It is there for when the free demo server is asleep. The live dashboard is
+always at `/` (ADR-017 D14).
+
 ## Not in v1
 
 Step 6 found two weaknesses that v1 documents rather than fixes, because

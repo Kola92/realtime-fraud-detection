@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+import vm from 'node:vm';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const API_PORT = 4810;
@@ -131,6 +132,35 @@ try {
     'CSP: every inline script is allowed by its hash',
     scripts.count > 0 && scripts.missing === 0,
     `${scripts.count} inline scripts`,
+  );
+  // The theme script runs before first paint: it applies a saved choice, and survives storage
+  // that throws (privacy modes, some embedded browsers), falling back to the system setting.
+  const themeScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .map(([, body]) => body)
+    .find((body) => body.includes('fraudsvc-theme'));
+  const runTheme = (localStorage) => {
+    const attrs = {};
+    const document = { documentElement: { setAttribute: (k, v) => (attrs[k] = v) } };
+    vm.runInNewContext(themeScript ?? 'throw new Error("no theme script")', {
+      localStorage,
+      document,
+    });
+    return attrs['data-theme'] ?? null;
+  };
+  let blocked;
+  try {
+    blocked = runTheme({
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+    });
+  } catch (error) {
+    blocked = `threw ${error.message}`;
+  }
+  check(
+    'theme script: applies a saved choice, survives blocked storage',
+    runTheme({ getItem: () => 'dark' }) === 'dark' && blocked === null,
+    `blocked storage: ${blocked}`,
   );
   check('no page text shows a runtime version', !/Node v\d/.test(html));
 
