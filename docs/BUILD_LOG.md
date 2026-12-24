@@ -836,6 +836,17 @@ provisional until step 8a measures the API's command rate, with 1 a
 second the default.
 
 
+## Step 8a in brief (Entries 25 to 31)
+
+What step 8a delivered:
+- A FastAPI service with Swagger.
+- REST served from memory, with no Redis reads per request.
+- A WebSocket feed with origin checks, caps and slow-viewer handling.
+- A demo process that seeds at a paced rate, restarts where it stopped, loops cleanly with a pass
+  marker, and stops the whole service if any part dies.
+- Every cost measured against two free tiers, with the caps lowered when the first measurement
+  didn't fit.
+
 ## Entry 25: Step 8a starts: the CI speed budget, ADR-015 and ADR-016 (step 8a, commit 1)
 
 Step 7 closed at `6287a79`. Chat 2 reviewed the 8a plan and the hosting draft together and
@@ -1118,3 +1129,27 @@ numbers.
   `tests/test_demo_seed.py::test_seeded_keys_are_byte_for_byte_what_record_writes`. It is marked
   `redis`, so CI runs it on every commit and fails the session if it skips. If the stand-in ever
   orders, trims or encodes differently from Redis, that test fails.
+
+## Entry 31: Chat 2's check on the alerts limit, and the API's traffic re-measured (step 8a follow-up)
+
+Chat 2 passed commit 5 and asked one thing: commit 5's REST table had `/api/v1/alerts?limit=50`
+and `?limit=200` at exactly the same size. Was `limit` ignored?
+
+**It wasn't.** The window held 36 alerts when the sizes were taken, so both calls returned all
+36. The existing test only cut 4 alerts to 2, so a new test adds 250 alerts and checks that
+`limit=50` returns the newest 50 and `limit=200` the newest 200. A mutant that ignores `limit` fails
+it. `measure_demo.py` now also fills the window with 200 alerts and measures again: 9.6 KB and
+32.6 KB gzipped (39.3 KB and 160.2 KB plain). The bigger one goes into ADR-015's table as the most
+one call can cost.
+
+**Re-measuring found a mistake in commit 5's API numbers.** The script measured what its own
+XADD costs while the API's reader was already running, so the reader's receiving each event got
+subtracted along with it. Commit 5's 303 B/s back was mostly noise from that. Measured before the
+API starts, with a quiet window of viewers and no events taken first:
+- quiet: 73 B/s to Redis, 108 B/s back;
+- each event: 78 B to Redis, 854 B back, as the reader receives it.
+
+The month now counts the per-second part for every hour awake and the per-event part at the cap,
+where commit 5 multiplied a per-second figure that included events over the whole month. Worst
+month: **2.24 GB out of Render** (was 2.38), **2.15 GB through Redis Cloud** (was 2.66). Recorded as a
+correction under ADR-014 Amendment 6, in decimal GB, as Chat 2 asked.

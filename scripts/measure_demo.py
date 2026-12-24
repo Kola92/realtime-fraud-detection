@@ -39,6 +39,7 @@ import uvicorn
 from websockets.sync.client import connect
 
 from fraudsvc.api.app import SERVER_OPTIONS, create_app
+from fraudsvc.api.reader import WINDOW_ALERTS
 from fraudsvc.core.settings import (
     DAILY_EVENT_CAP,
     DAILY_MESSAGE_CAP,
@@ -218,12 +219,11 @@ def run(client: redis.Redis, url: str, prefix: str, args) -> int:
     # ---- monthly totals at the caps
     events_month = DAILY_EVENT_CAP * DAYS
     awake_s = DAYS * 24 * 3600  # the worst case: awake all month
-    render_redis = per_in * events_month + idle_in_s * awake_s + api["in_s"] * awake_s
-    redis_cloud = (
-        (per_in + per_out) * events_month
-        + (idle_in_s + idle_out_s) * awake_s
-        + (api["in_s"] + api["out_s"]) * awake_s
-    )
+    # By the second for what runs while awake; by the event, at the cap, for what each event adds.
+    render_redis = (per_in + api["event_in"]) * events_month + (idle_in_s + api["in_s"]) * awake_s
+    redis_cloud = (per_in + per_out + api["event_in"] + api["event_out"]) * events_month + (
+        idle_in_s + idle_out_s + api["in_s"] + api["out_s"]
+    ) * awake_s
     ws = api["ws_bytes_per_msg"] * DAILY_MESSAGE_CAP * DAYS
     rest = DAILY_REST_BYTES * DAYS
     print(f"\nA month at the caps ({DAILY_EVENT_CAP:,} events and {DAILY_MESSAGE_CAP:,} viewer")
@@ -246,6 +246,20 @@ def measure_api(client: redis.Redis, url: str, names: StreamNames, args) -> dict
     from fraudsvc.scorer.consumer import scored_payload
 
     sample = [scored_payload(f) for _, f in client.xrange(names.scored, count=50)]
+
+    def add_one(i: int) -> None:
+        payload = ScoredEvent.model_validate(sample[i % len(sample)]).model_dump_json()
+        client.xadd(names.scored, {"v": "1", "pass": "1", "payload": payload})
+
+    # What one of this script's XADDs costs on its own, measured before the API
+    # starts, so the reader's receiving each event stays in the API's numbers.
+    probe = Window(client)
+    probe.start()
+    for i in range(20):
+        add_one(i)
+    probe.stop()
+    xadd_in, xadd_out = probe.bytes_in / 20, probe.bytes_out / 20
+    time.sleep(1.0)
     settings = replace(
         Settings(redis_url=url, prefix=names.prefix, model_dir=args.model_dir or DEFAULT_MODEL_DIR),
         allowed_origins=(ORIGIN,),
@@ -278,18 +292,12 @@ def measure_api(client: redis.Redis, url: str, names: StreamNames, args) -> dict
         v.start()
     wait_for(lambda: len(snapshots) == args.viewers, timeout=20)
 
-    def add_one(i: int) -> None:
-        payload = ScoredEvent.model_validate(sample[i % len(sample)]).model_dump_json()
-        client.xadd(names.scored, {"v": "1", "pass": "1", "payload": payload})
-
-    # What one of this script's XADDs costs on its own, to take it out of the API's numbers.
-    probe = Window(client)
-    probe.start()
-    for i in range(20):
-        add_one(i)
-    probe.stop()
-    xadd_in, xadd_out = probe.bytes_in / 20, probe.bytes_out / 20
-    time.sleep(1.0)
+    # The API with viewers but no events: what it costs by the second, awake or not.
+    quiet = Window(client)
+    quiet.start()
+    time.sleep(args.api_seconds / 2)
+    quiet.stop()
+    base_in_s, base_out_s = quiet.bytes_in / quiet.seconds, quiet.bytes_out / quiet.seconds
 
     window = Window(client)
     window.start()
@@ -322,7 +330,20 @@ def measure_api(client: redis.Redis, url: str, names: StreamNames, args) -> dict
         "/health",
         "/ready",
     ]
+    alerts_held = len(app.state.reader.alerts)
     sizes = {p: size(p) for p in paths}
+
+    # The run above leaves few alerts, so ?limit=200 can't show its real size. Fill the window
+    # with 200 distinct scored events from this run (real alerts first, the rest marked flagged)
+    # and measure the alerts paths again.
+    scored = [scored_payload(f) for _, f in client.xrange(names.scored)]
+    scored.sort(key=lambda p: not p["flagged"])
+    real_alerts = sum(1 for p in scored[:WINDOW_ALERTS] if p["flagged"])
+    for payload in scored[:WINDOW_ALERTS]:
+        event = ScoredEvent.model_validate({**payload, "flagged": True}).model_dump_json()
+        client.xadd(names.scored, {"v": "1", "pass": "1", "payload": event})
+    wait_for(lambda: len(app.state.reader.alerts) == WINDOW_ALERTS, timeout=20)
+    full = {p: size(p) for p in paths[:2]}
     server.should_exit = True
     thread.join(10)
 
@@ -330,20 +351,37 @@ def measure_api(client: redis.Redis, url: str, names: StreamNames, args) -> dict
     api_cmd_s = (window.commands - added) / window.seconds
     api_in_s = (window.bytes_in - added * xadd_in) / window.seconds
     api_out_s = (window.bytes_out - added * xadd_out) / window.seconds
+    # What each event adds on top of the quiet cost: mostly the reader receiving it.
+    event_in = (api_in_s - base_in_s) * window.seconds / added
+    event_out = (api_out_s - base_out_s) * window.seconds / added
     ws_msg = sum(received) / max(len(received), 1)
     print(f"\nAPI alone, {args.viewers} viewers, 1 event a second for {window.seconds:.0f} s")
     print(
         f"  Redis: {api_cmd_s:.2f} commands a s; about {api_in_s:.0f} B/s to Redis, "
-        f"{api_out_s:.0f} B/s back (includes the reader receiving each event)"
+        f"{api_out_s:.0f} B/s back"
+    )
+    print(
+        f"  of which quiet (viewers, no events): {base_in_s:.0f} B/s to Redis, {base_out_s:.0f} B/s"
+        f" back; each event adds {event_in:.0f} B to Redis, {event_out:.0f} B back (the reader)"
     )
     print(
         f"  WebSocket: {ws_msg:.0f} B per event message, {sum(snapshots) / len(snapshots):,.0f} B "
         "per snapshot of 50"
     )
-    print("  REST, bytes plain / gzipped:")
+    print(f"  REST, bytes plain / gzipped ({alerts_held} alerts held):")
     for path, (plain, zipped) in sizes.items():
         print(f"    {path:<28} {plain:>8,} / {zipped:>7,}")
-    return {"cmd_s": api_cmd_s, "in_s": api_in_s, "out_s": api_out_s, "ws_bytes_per_msg": ws_msg}
+    print(f"  With the alerts window full ({WINDOW_ALERTS}, {real_alerts} of them real alerts):")
+    for path, (plain, zipped) in full.items():
+        print(f"    {path:<28} {plain:>8,} / {zipped:>7,}")
+    return {
+        "cmd_s": api_cmd_s,
+        "in_s": base_in_s,
+        "out_s": base_out_s,
+        "event_in": event_in,
+        "event_out": event_out,
+        "ws_bytes_per_msg": ws_msg,
+    }
 
 
 if __name__ == "__main__":
