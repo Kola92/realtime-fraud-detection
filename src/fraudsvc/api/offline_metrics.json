@@ -1,0 +1,15 @@
+{
+  "source": "docs/RULES_AND_SCENARIOS.md section 7, scripts/run_ablation.py (ADR-013)",
+  "threshold": "0.573152593859",
+  "setup": "6,000 synthetic accounts, 60 days, seed 42; test split 14 Feb to 5 Mar 2026",
+  "test_events": 281325,
+  "test_fraud_events": 2937,
+  "prevalence": 0.0104,
+  "model_average_precision": 0.8278,
+  "rows": [
+    {"signal": "rules", "alerts": 1594, "alert_rate": 0.00567, "precision": 0.9021, "recall": 0.4896},
+    {"signal": "model", "alerts": 3694, "alert_rate": 0.01313, "precision": 0.6581, "recall": 0.8277},
+    {"signal": "combined", "alerts": 3849, "alert_rate": 0.01368, "precision": 0.6394, "recall": 0.8379}
+  ],
+  "note": "Synthetic data: these numbers show the pipeline works, not that it would catch real fraud."
+}

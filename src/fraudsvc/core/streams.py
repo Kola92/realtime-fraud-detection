@@ -46,6 +46,11 @@ class StreamNames:
     def lease(self) -> str:
         return f"{self.prefix}scorer:lease"
 
+    @property
+    def keepalive(self) -> str:
+        """Written by the API's /ready, so the free database sees a write (ADR-015 D7)."""
+        return f"{self.prefix}api:keepalive"
+
     def dedupe(self, txn_id: object) -> str:
         return f"{self.prefix}dedupe:{txn_id}"
 
