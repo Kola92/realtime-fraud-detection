@@ -1354,16 +1354,21 @@ event from `INFO stats` `total_net_input_bytes` and `total_net_output_bytes`: pr
 receives is what the API host sends: 3,449 B per event outbound from Render. The full
 `ScoredEvent` is about 768 B of JSON; without `features` and the three version fields, 479 B.
 
-**Budget, 30 days, measured in step 8a commit 5** (`scripts/measure_demo.py`, ADR-014
-Amendment 6), at the caps of D3 and in the worst case of the service awake all month:
+**Budget, 30 days, measured in step 8a commit 5** and corrected in the follow-up
+(`scripts/measure_demo.py`, ADR-014 Amendment 6), at the caps of D3 and in the worst case of the
+service awake all month, in decimal GB (10^9 bytes):
 
 | Traffic | Render outbound (5 GB a workspace) | Redis Cloud network (5 GB) |
 |---|---|---|
-| Producer and scorer, 5,000 events a day (4,711 B to Redis and 2,142 B back per event) | 0.71 GB | 1.03 GB |
-| Idle loops and the API's own Redis traffic, awake all month (258 B/s to Redis, 370 B/s back) | 0.67 GB | 1.63 GB |
-| Viewer messages, 30,000 a day at 620 B each | 0.56 GB | 0 |
+| Producer and scorer, 5,000 events a day (4,712 B to Redis and 2,142 B back per event) | 0.71 GB | 1.03 GB |
+| The API's reader receiving each event (78 B to Redis and 854 B back per event) | 0.01 GB | 0.14 GB |
+| Idle loops and the API with viewers, awake all month (202 B/s to Redis, 175 B/s back) | 0.52 GB | 0.98 GB |
+| Viewer messages, 30,000 a day at 614 B each | 0.55 GB | 0 |
 | REST responses, 15 MB a day after gzip | 0.45 GB | 0 |
-| **Total, at most** | **2.38 GB** | **2.66 GB** |
+| **Total, at most** | **2.24 GB** | **2.15 GB** |
+
+One REST call costs at most 32.6 KB gzipped (160.2 KB plain): `/api/v1/alerts?limit=200` with the
+alerts window full. `?limit=50` is 9.6 KB gzipped. The 15 MB budget is about 460 full calls a day.
 
 The first draft's caps (10,000 events, 50,000 messages, 30 MB of REST a day) measured 4.09 GB
 out of Render, which would leave MedTrack, on the same workspace, under 1 GB; the caps were
@@ -1373,7 +1378,7 @@ REST path except `/health` and `/ready` answers 429 (ADR-016 D10). It exists bec
 WebSocket caps don't cover REST.
 
 **Still open before this ADR is Accepted:** Render's 5 GB is per workspace and MedTrack shares it.
-The 2.38 GB above fits only if MedTrack uses under about 2 GB a month with margin. Kola's Render
+The 2.24 GB above fits only if MedTrack uses under about 2 GB a month with margin. Kola's Render
 billing numbers (this month's free hours, outbound bandwidth, and whether a payment method is
 on file) decide it; if they don't leave room, the caps come down again first.
 
@@ -1599,7 +1604,8 @@ command a second more.
   and 1.33 for the API, divided by 31.24, gives 1.84; 1.5 keeps a margin. The default stays 1 a
   second. CPU allows about 9.
 - **Caps lowered** to 5,000 events, 30,000 viewer messages and 15 MB of REST a UTC day, so the
-  worst month is 2.38 GB out of Render and 2.66 GB through Redis Cloud (ADR-015's budget table).
+  worst month is 2.38 GB out of Render and 2.66 GB through Redis Cloud (corrected below to 2.24
+  and 2.15 GB; ADR-015's budget table).
 - **The producer polls `demo:active` and the daily cap every 5 s** while it can't publish, so
   the first event after a quiet spell can take up to 5 s.
 
@@ -1609,3 +1615,20 @@ second), to leave room for MedTrack on the same Render workspace.
 **What breaks if changed:** a rate over 1.5 a second, or a new idle loop, can pass the 60
 ops/sec ceiling; caps raised without Kola's Render usage can stop every service on the
 workspace for the rest of the month.
+
+**Correction (step 8a follow-up, Chat 2's review of commit 5).** Units throughout are decimal GB
+(10^9 bytes), not the MiB of Amendment 4. Two figures changed:
+- **The API's Redis traffic was split wrongly.** Commit 5 measured one XADD's cost while the API's
+  reader was already running, so the reader's receiving that event was subtracted as if it were
+  the script's. Measured before the API starts, and with a quiet window (viewers, no events) taken
+  separately: the API costs 73 B/s to Redis and 108 B/s back while awake, and each event adds 78 B
+  to Redis and 854 B back as the reader receives it. Commit 5 multiplied its per-second figure over
+  the whole month instead. The month is now 2.24 GB out of Render (was 2.38) and 2.15 GB through
+  Redis Cloud (was 2.66).
+- **REST sizes were taken with 36 alerts held,** so `?limit=50` and `?limit=200` were the same
+  response. With the window full: 9.6 KB and 32.6 KB gzipped. `limit` was always applied; a test
+  now proves it with 250 alerts.
+
+The idle cost (1.13 to 1.17 commands a second across runs), the per-event cost (31.24
+commands) and the maximum rate (1.84, capped at 1.5) are unchanged. Scoring time varies between runs in the sandbox, from 11.7 to
+20.5 ms, so CPU allows about 5 to 9 events a second at 0.1 CPU: still well over 1.5.

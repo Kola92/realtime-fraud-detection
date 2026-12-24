@@ -357,6 +357,24 @@ def test_alerts_are_the_flagged_events_newest_first(api):
 
 
 @pytest.mark.redis
+def test_limit_cuts_the_alerts_and_the_window_keeps_the_newest_200(redis_client, card_dir):
+    """Chat 2's check on commit 5: with more alerts than the limit, ?limit=50 returns the newest
+    50 and ?limit=200 the newest 200, which is all the window keeps."""
+    names = StreamNames(f"test:{uuid.uuid4()}:")
+    ensure_group(redis_client, names)
+    for i in range(250):
+        add(redis_client, names, scored(i, flagged=True))
+    app = create_app(settings_for(names.prefix, card_dir), reader_block_ms=100)
+    with Server(app) as server:
+        wait_for(lambda: len(app.state.reader.events) == 250)
+        newest = [uuid.UUID(e["txn_id"]).int - 1 for e in server.get("/api/v1/alerts")[2]["events"]]
+        assert newest == list(range(249, 199, -1))
+        body = server.get("/api/v1/alerts?limit=200")[2]
+        assert body["count"] == 200
+        assert [uuid.UUID(e["txn_id"]).int - 1 for e in body["events"]] == list(range(249, 49, -1))
+
+
+@pytest.mark.redis
 def test_stats_count_the_window(api):
     body = api.get("/api/v1/stats")[2]
     assert body["window_events"] == 40
