@@ -84,9 +84,9 @@ function check(label, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  (${detail})` : ''}`);
 }
 
-async function get(path) {
+async function get(path, port = SSR_PORT) {
   const started = Date.now();
-  const res = await fetch(`http://localhost:${SSR_PORT}${path}`);
+  const res = await fetch(`http://localhost:${port}${path}`);
   return { res, html: await res.text(), ms: Date.now() - started };
 }
 
@@ -229,6 +229,105 @@ try {
 } finally {
   ssr.kill();
   api.close();
+}
+
+// 7. Production with no FRAUDSVC_API_URL (8c-1, Chat 2's console note): the page says it can't
+// connect, offers the sample, and nothing tries localhost, from the server or in the CSP. A
+// listener on port 8000, the old fallback, counts any request that still goes there.
+const PROD_PORT = SSR_PORT + 2;
+let fallbackHits = 0;
+const fallbacks = [];
+// IPv4 always; IPv6 too where the machine has it, since `localhost` can resolve to either.
+for (const host of ['127.0.0.1', '::1']) {
+  const server = http.createServer((_req, res) => {
+    fallbackHits += 1;
+    res.writeHead(503).end();
+  });
+  server.on('upgrade', (_req, socket) => {
+    fallbackHits += 1;
+    socket.destroy();
+  });
+  const ok = await new Promise((resolve) => {
+    server.once('error', (error) => resolve(host === '::1' ? false : Promise.reject(error)));
+    server.listen(8000, host, () => resolve(true));
+  });
+  if (ok) fallbacks.push(server);
+}
+const prodEnv = {
+  ...process.env,
+  PORT: String(PROD_PORT),
+  VERCEL_ENV: 'production',
+  VERCEL_URL: 'fraudsvc-dashboard-abc123-team.vercel.app',
+  VERCEL_PROJECT_PRODUCTION_URL: 'fraudsvc-dashboard.vercel.app',
+};
+delete prodEnv.FRAUDSVC_API_URL;
+const prod = spawn(process.execPath, ['dist/web/server/server.mjs'], {
+  env: prodEnv,
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+try {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      await fetch(`http://localhost:${PROD_PORT}/about`);
+      break;
+    } catch {
+      await sleep(200);
+    }
+  }
+  const { res, html } = await get('/', PROD_PORT);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  check(
+    "no API in production: the page says it can't connect and offers the sample",
+    res.status === 200 &&
+      /This page can(&#39;|')t connect to the demo server right now\./.test(html) &&
+      html.includes('href="/sample"'),
+  );
+  check('no API in production: no Waking up line', !html.includes('Waking the demo server'));
+  check(
+    'no API in production: the CSP names no localhost',
+    !/localhost|127\.0\.0\.1/.test(csp),
+    csp,
+  );
+  check(
+    'no API in production: TransferState hands the browser no address',
+    html.includes('"fraudsvc.apiUrl":""') && !html.includes('localhost:8000'),
+  );
+  // Allowed hosts (8c-1): this deployment's own names render; any other vercel.app name gets 400,
+  // whether it comes as Host or as the x-forwarded-host Vercel's edge would set.
+  const status = (headers) =>
+    new Promise((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port: PROD_PORT, path: '/about', headers }, (r) => {
+          r.resume();
+          resolve(r.statusCode);
+        })
+        .on('error', reject);
+    });
+  const own = await status({ host: 'fraudsvc-dashboard.vercel.app' });
+  const deployment = await status({ host: 'fraudsvc-dashboard-abc123-team.vercel.app' });
+  const other = await status({ host: 'someone-else.vercel.app' });
+  const forwarded = await status({
+    host: 'localhost',
+    'x-forwarded-host': 'someone-else.vercel.app',
+  });
+  check(
+    "allowed hosts: the production domain and the deployment's URL render",
+    own === 200 && deployment === 200,
+    `${own}, ${deployment}`,
+  );
+  check(
+    'allowed hosts: another vercel.app host gets 400, as Host or x-forwarded-host',
+    other === 400 && forwarded === 400,
+    `${other}, ${forwarded}`,
+  );
+  check(
+    'no API in production: nothing reached the old localhost fallback',
+    fallbackHits === 0,
+    `${fallbackHits}`,
+  );
+} finally {
+  prod.kill();
+  fallbacks.forEach((server) => server.close());
 }
 
 const passed = results.filter(Boolean).length;

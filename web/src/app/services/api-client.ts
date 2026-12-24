@@ -35,6 +35,10 @@ export class ApiClient {
   }
 
   private get<T>(path: string): Observable<Result<T>> {
+    if (this.base === null) {
+      // No API in production (8c-1): answer without a request, so nothing tries localhost.
+      return of({ kind: 'failed', status: 0 } as const);
+    }
     return this.http.get<T>(this.base + path).pipe(
       timeout(this.onServer ? SERVER_TIMEOUT_MS : BROWSER_TIMEOUT_MS),
       map((value): Result<T> => ({ kind: 'ok', value })),

@@ -31,8 +31,7 @@
             "outputMode": "server",
             "security": {
               "allowedHosts": [
-                "localhost",
-                "*.vercel.app"
+                "localhost"
               ]
             },
             "ssr": {

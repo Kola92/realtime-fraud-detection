@@ -24,13 +24,14 @@ export const CLOSE_TRY_AGAIN = 1013;
  * - `limit`: the daily cap was reached, never reconnects (ADR-015 D3);
  * - `full`: closed with 1013, reconnects only on retry();
  * - `gave-up`: 2 minutes of failures, reconnects only on retry();
- * - `paused`: the tab was hidden for 60 s; reconnects when it is visible again.
+ * - `paused`: the tab was hidden for 60 s; reconnects when it is visible again;
+ * - `no-api`: no API address in production (8c-1), never connects.
  *
  * A browser can't see the HTTP status of a refused handshake, so a 403 for a wrong origin
  * looks like any failed connect: it backs off and then gives up.
  */
 export type FeedStatus =
-  'idle' | 'connecting' | 'live' | 'waking' | 'limit' | 'full' | 'gave-up' | 'paused';
+  'idle' | 'connecting' | 'live' | 'waking' | 'limit' | 'full' | 'gave-up' | 'paused' | 'no-api';
 
 export interface SocketLike {
   onopen: ((ev: unknown) => void) | null;
@@ -116,6 +117,10 @@ export class LiveFeed {
   /** Opens the socket. Does nothing outside the browser (ADR-004, plan section 2.4). */
   connect(): void {
     if (!this.browser || this.socket || this._status() === 'limit') {
+      return;
+    }
+    if (this.url === null) {
+      this._status.set('no-api');
       return;
     }
     this.stopped = false;
