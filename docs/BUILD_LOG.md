@@ -957,3 +957,59 @@ cached; `/api/v1/alerts` reading Redis.
 
 **Laptop:** the 6 unmarked tests at the top of `test_api.py` run there; the 18 that need Redis
 skip.
+
+## Entry 28: The WebSocket, the daily caps and the REST budget (step 8a, commit 4a)
+
+Chat 2 passed commits 1 to 3, and Kola's laptop run on `716d5a1` matched (259 passed, 64
+skipped). Chat 2 approved the commit 4 addendum with four changes; this commit carries the ones
+for 4a.
+
+**`WS /ws/events`** (`api/live.py`). A wrong or missing `Origin` is refused before accepting, so
+the client gets HTTP 403. The 21st viewer is accepted, then closed with 1013, so the browser sees
+why. A new viewer gets `{"type":"snapshot"}` with the newest 50 events, then
+`{"type":"event"}` for each new one, every message with its stream ID. The snapshot is taken and
+the viewer's queue registered in one synchronous call, with no `await` between them. Each viewer
+has its own queue of 256. The reader's broadcast never waits: a full queue removes that viewer
+and signals its own task, which closes it with a 1 s timeout. The socket carries a slim event,
+without `features` or the three version fields. Client messages are read and ignored, so the
+`{"type":"hb"}` heartbeat works. uvicorn's `ws_max_size=1024` closes anything bigger with 1009,
+and `ws_ping_interval=30`.
+
+**Caps.** The API counts messages sent to viewers (snapshot events included) and reads the
+producer's daily published count. Both are kept in memory and flushed to Redis every 30 s, with
+`demo:active` (TTL 90 s) refreshed while anyone is watching. At 50,000 messages or 10,000
+published events in a UTC day, every viewer gets `{"type":"limit"}` and a normal close. Until
+the next UTC day a new viewer gets the snapshot, then `limit`, then the close. A restart starts
+from the flushed totals. All three caps are settings, each refused above its ADR-015 ceiling.
+
+**REST.** Gzip for responses over 500 bytes. A global daily budget of 30 MB of response bytes,
+counted after compression. Past it, REST answers 429 until 00:00 UTC, except `/health` and
+`/ready`. ADR-015's budget table now has the REST row: at most about 2.9 GB a month out of
+Render and 2.0 GB through Redis Cloud, each against 5 GB. `/api/v1/stats` reports
+`demo_limit_reached`.
+
+**A bug the tests caught before commit.** The first draft added a message to the day's count
+and then moved the counter to today. On the first message of a day that reset the count it had
+just added. Every count now moves the counter to today first.
+
+**The CI timer** prints its configured limits in every message, and the warning and the error
+name the three slowest tests from `--durations=5`. Run on GitHub's `bash -eo pipefail` with and
+without a durations section.
+
+**The slow test.** The MONITOR truth check now runs on 20 accounts x 20 days (855 events, 52
+labelled) instead of 50 x 20. The guarantee comes from the scorer's code path, not from the
+population size. The truth-read mutant (an `HGET` on a truth key in `Scorer.handle`) still
+fails it. In the sandbox the test went from 31.4 s to 12.9 s. The crash points were already 10
+x 20.
+
+**Mutants, each caught:**
+- an `await` inside the join (the event is lost);
+- a broadcast that waits on a full queue;
+- the origin check removed;
+- REST bytes not counted;
+- `/health` inside the budget;
+- a count added before the day moves on;
+- a close with no timeout.
+
+**Laptop:** `tests/test_live.py` has 8 unmarked tests (the hub, the caps and the budget with
+fakes), which run there. The API helpers moved to `tests/apikit.py`.

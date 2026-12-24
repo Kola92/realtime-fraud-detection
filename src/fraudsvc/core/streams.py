@@ -51,6 +51,23 @@ class StreamNames:
         """Written by the API's /ready, so the free database sees a write (ADR-015 D7)."""
         return f"{self.prefix}api:keepalive"
 
+    @property
+    def demo_active(self) -> str:
+        """Set by the API while it has viewers; the demo producer publishes only while it exists."""
+        return f"{self.prefix}demo:active"
+
+    def demo_published(self, day: str) -> str:
+        """Events published on a UTC day (YYYYMMDD), for the daily event cap (ADR-015 D3)."""
+        return f"{self.prefix}demo:published:{day}"
+
+    def demo_messages(self, day: str) -> str:
+        """Messages sent to viewers on a UTC day, for the daily message cap (ADR-015 D3)."""
+        return f"{self.prefix}demo:messages:{day}"
+
+    def demo_rest_bytes(self, day: str) -> str:
+        """REST response bytes sent on a UTC day, after compression (ADR-015 budget)."""
+        return f"{self.prefix}demo:rest_bytes:{day}"
+
     def dedupe(self, txn_id: object) -> str:
         return f"{self.prefix}dedupe:{txn_id}"
 

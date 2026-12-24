@@ -57,6 +57,7 @@ class ScoredReader:
         self.invalid_scored = 0
         self.scored_gaps = 0
         self.healthy = False
+        self.listeners: list[Callable[[str, ScoredEvent], None]] = []
 
     # ------------------------------------------------------------------ reading
 
@@ -73,6 +74,8 @@ class ScoredReader:
         self.events.append((entry, event))
         if event.flagged:
             self.alerts.append((entry, event))
+        for listener in self.listeners:
+            listener(entry, event)
 
     async def backfill(self) -> int:
         """Load the whole stream (at most MAXLEN_SCORED entries), oldest first. The next read

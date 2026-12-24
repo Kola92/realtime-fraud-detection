@@ -1361,7 +1361,13 @@ receives is what the API host sends: 3,449 B per event outbound from Render. The
 | Producer and scorer at 10,000 events a day | 1.03 GB | 1.58 GB |
 | Viewer messages, at most 50,000 a day of the slim event (about 540 B with its envelope) | 0.81 GB | 0 |
 | Idle polling while awake (at most about 744 h) | about 0.2 GB | 0.39 GB |
-| **Total before the API's own reads** | **about 2.0 GB** | **about 2.0 GB** |
+| REST responses, at most 30 MB a day after gzip (step 8a commit 4a) | 0.9 GB | 0 |
+| **Total, at most** | **about 2.9 GB** | **about 2.0 GB** |
+
+The REST budget is a global daily count of response bytes after compression, kept in memory,
+flushed to Redis every 30 s and reset at 00:00 UTC; past it every REST path except `/health` and
+`/ready` answers 429 (ADR-016 D10). It exists because the WebSocket caps don't cover REST, and
+a script calling a large endpoint in a loop could otherwise use Render's month in hours.
 
 Commit 5 of step 8a measures the real figures, both directions, per provider, including the
 API's reads.
@@ -1498,6 +1504,11 @@ must not let Redis traffic grow with the number of viewers, and must never touch
 - **D8. No ground-truth labels** in the API or the dashboard. The dashboard shows scores, flags
   and rule hits, and the offline metrics as a static model card. A live evaluation view would
   need its own ADR.
+- **D10. REST is gzipped and has a daily byte budget** (step 8a commit 4a, Chat 2's review of
+  the addendum): `GZipMiddleware` for responses over 500 bytes, and a global budget of 30 MB a
+  UTC day counted after compression (ADR-015's budget table). Middleware order, innermost
+  first: gzip, the budget, then CORS, so a 429 still carries the CORS header. Per-IP limits
+  behind Render's proxy depend on `X-Forwarded-For` and wait until the demo is actually abused.
 - **D9. Tests use a real server:** uvicorn started in a thread on a free port, `urllib.request`
   for REST and `websockets.sync.client` for the socket. No `httpx`, so no new dependency on the
   laptop. Slow-viewer tests use a fake sender, since a real local socket buffers thousands of
