@@ -38,7 +38,17 @@ const MODEL = {
   validation_start: '2026-01-31',
   test_start: '2026-02-14',
   test_end: '2026-03-05',
-  offline_metrics: null,
+  offline_metrics: {
+    source: 'smoke',
+    threshold: '0.573',
+    setup: 'smoke',
+    test_events: 1000,
+    test_fraud_events: 10,
+    prevalence: 0.01,
+    model_average_precision: 0.8,
+    rows: [{ signal: 'combined', alerts: 14, alert_rate: 0.014, precision: 0.64, recall: 0.84 }],
+    note: 'Synthetic data.',
+  },
   metrics_note: '',
 };
 
@@ -161,6 +171,10 @@ try {
     'theme script: applies a saved choice, survives blocked storage',
     runTheme({ getItem: () => 'dark' }) === 'dark' && blocked === null,
     `blocked storage: ${blocked}`,
+  );
+  check(
+    "model card: the results table's column names are in the HTML",
+    ['Alert rate', 'Precision', 'Recall'].every((name) => html.includes(`>${name}</th>`)),
   );
   check('no page text shows a runtime version', !/Node v\d/.test(html));
 

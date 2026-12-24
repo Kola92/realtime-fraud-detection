@@ -152,6 +152,16 @@ describe('LiveFeed', () => {
     expect(feed.simulatedTime()).toBe(event(3).occurred_at);
   });
 
+  it('shows an event once when the snapshot and the live stream both carry it', () => {
+    const { feed, last } = setup();
+    feed.connect();
+    last().openNow();
+    last().receive({ type: 'snapshot', pass: 1, events: [feedEvent(1), feedEvent(2)] });
+    last().receive({ type: 'event', pass: 1, ...feedEvent(2) });
+    last().receive({ type: 'event', pass: 1, ...feedEvent(3) });
+    expect(feed.events().map((e) => e.id)).toEqual(['3-0', '2-0', '1-0']);
+  });
+
   it(`keeps at most ${FEED_SIZE} events`, () => {
     const { feed, last } = setup();
     feed.connect();

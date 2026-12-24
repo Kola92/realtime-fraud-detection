@@ -234,7 +234,13 @@ export class LiveFeed {
         this._events.set([]);
       }
       const next: FeedEvent = { id: message.id, event: message.event };
-      this._events.update((events) => [next, ...events].slice(0, FEED_SIZE));
+      // An event the feed already holds, such as the snapshot's newest arriving again as the
+      // first live one, is dropped, so a transaction never shows twice (8b visual review, 1).
+      this._events.update((events) =>
+        events.some((e) => e.event.txn_id === next.event.txn_id)
+          ? events
+          : [next, ...events].slice(0, FEED_SIZE),
+      );
     }
   }
 

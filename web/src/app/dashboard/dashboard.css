@@ -356,6 +356,9 @@ tr.flagged {
 tr.flagged td:first-child {
   box-shadow: inset 3px 0 0 var(--alert);
 }
+.model th {
+  position: static;
+}
 @keyframes arrive {
   from {
     opacity: 0;
@@ -388,11 +391,11 @@ tr.flagged td:first-child {
 .score {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
   font-variant-numeric: tabular-nums;
 }
 .bar {
-  width: 54px;
+  width: 44px;
   height: 6px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -529,6 +532,61 @@ footer {
 @media (max-width: 900px) {
   .columns {
     grid-template-columns: 1fr;
+  }
+}
+/* Phones: each event is a two-line row, with no sideways scrolling (8b visual review, 2). */
+@media (max-width: 640px) {
+  .feed,
+  .feed tbody {
+    display: block;
+  }
+  .feed thead {
+    display: none;
+  }
+  .feed tbody tr {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas:
+      'time amt sc'
+      'what what what';
+    gap: 0.15rem 0.6rem;
+    padding: 0.55rem 0.35rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .feed td {
+    padding: 0;
+    border: 0;
+  }
+  .feed .time {
+    grid-area: time;
+  }
+  .feed .amt {
+    grid-area: amt;
+    text-align: left;
+    font-weight: 600;
+  }
+  .feed .sc {
+    grid-area: sc;
+  }
+  .feed .what {
+    grid-area: what;
+    min-width: 0;
+  }
+  .feed .what .merchant {
+    display: inline;
+  }
+  .feed .what .merchant::after {
+    content: ' · ';
+    color: var(--text-2);
+  }
+  .feed tr.flagged td:first-child {
+    box-shadow: none;
+  }
+  .feed tr.flagged {
+    box-shadow: inset 3px 0 0 var(--alert);
+  }
+  .scroll {
+    overflow-x: hidden;
   }
 }
 @media (max-width: 560px) {
