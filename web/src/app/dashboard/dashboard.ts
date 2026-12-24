@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  InjectionToken,
   PLATFORM_ID,
   RESPONSE_INIT,
   afterNextRender,
@@ -11,27 +12,52 @@ import {
   signal,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ApiClient } from '../services/api-client';
-import { LiveFeed } from '../services/live-feed';
-import { Alerts, SlimEvent } from '../services/models';
+import { FeedAnnouncer } from '../services/announcer';
+import { FeedStatus, LiveFeed } from '../services/live-feed';
+import { Alerts, FeedEvent, SlimEvent } from '../services/models';
 import { Result } from '../services/results';
 import {
+  category,
+  channel,
   localTimeOfNextUtcMidnight,
   money,
   percent,
   quantile,
+  ruleName,
   utcDateTime,
   utcTime,
 } from './format';
+import { EventDetail } from './event-detail';
 import { ScoreChart } from './score-chart';
 import { DEGRADED_CACHE_CONTROL } from '../cache-policy';
 
 const ALERTS_SHOWN = 50;
 
+/** True on the sample-data view, which plays recorded events (step 8b-5). */
+export const SAMPLE_MODE = new InjectionToken<boolean>('SAMPLE_MODE', {
+  providedIn: 'root',
+  factory: () => false,
+});
+
+/** The status light in the hero, from the feed's status. */
+const STATUS_LIGHT: Record<FeedStatus, { label: string; tone: string }> = {
+  idle: { label: 'Connecting', tone: 'wait' },
+  connecting: { label: 'Connecting', tone: 'wait' },
+  live: { label: 'Live', tone: 'live' },
+  waking: { label: 'Waking up', tone: 'wait' },
+  limit: { label: 'Done for today', tone: 'off' },
+  full: { label: 'Full right now', tone: 'off' },
+  'gave-up': { label: 'Offline', tone: 'off' },
+  paused: { label: 'Paused', tone: 'off' },
+};
+
 @Component({
   selector: 'app-dashboard',
-  imports: [ScoreChart],
+  imports: [ScoreChart, EventDetail, RouterLink],
+  providers: [FeedAnnouncer],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.css',
@@ -40,6 +66,8 @@ export class Dashboard {
   private readonly api = inject(ApiClient);
   readonly feed = inject(LiveFeed);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+  readonly sample = inject(SAMPLE_MODE);
+  readonly announcer = inject(FeedAnnouncer);
 
   // Rendered on the server and handed to the browser (decision A).
   readonly stats = toSignal(this.api.stats(), { initialValue: null });
@@ -51,6 +79,40 @@ export class Dashboard {
   readonly money = money;
   readonly utcTime = utcTime;
   readonly percent = percent;
+  readonly category = category;
+  readonly channel = channel;
+  readonly ruleName = ruleName;
+  readonly offersSample = OFFERS_SAMPLE;
+
+  /** The event open in the detail panel. */
+  readonly selected = signal<SlimEvent | null>(null);
+  /** Show only flagged events in the feed table. */
+  readonly flaggedOnly = signal(false);
+  /** A frozen copy of the feed while the visitor reads it; the socket keeps running. */
+  private readonly frozen = signal<FeedEvent[] | null>(null);
+  readonly paused = computed(() => this.frozen() !== null);
+  readonly selectedFeedId = computed(() => {
+    const txn = this.selected()?.txn_id;
+    return txn ? (this.feed.events().find((e) => e.event.txn_id === txn)?.id ?? null) : null;
+  });
+
+  /** Events and flags received since the page opened, counted from the feed as it moves. */
+  readonly arrived = signal({ events: 0, flagged: 0 });
+
+  readonly light = computed(() =>
+    this.sample ? { label: 'Sample data', tone: 'sample' } : STATUS_LIGHT[this.feed.status()],
+  );
+
+  readonly rows = computed(() => {
+    const list = this.frozen() ?? this.feed.events();
+    return this.flaggedOnly() ? list.filter((e) => e.event.flagged) : list;
+  });
+
+  /** The offline test's alert rate for the combined signal, as context for the live rate. */
+  readonly offlineRate = computed(() => {
+    const rows = this.modelValue()?.offline_metrics?.rows ?? [];
+    return rows.find((r) => r.signal === 'combined')?.alert_rate ?? null;
+  });
 
   readonly statsValue = computed(() => ok(this.stats()));
   readonly modelValue = computed(() => ok(this.model()));
@@ -87,29 +149,41 @@ export class Dashboard {
   readonly replay = computed(() => Math.max(this.feed.pass(), this.statsValue()?.pass ?? 1));
 
   /** The one line that says why live data isn't flowing, if it isn't. */
-  readonly notice = computed((): { text: string; retry: boolean } | null => {
+  readonly notice = computed((): { text: string; retry: boolean; kind: string } | null => {
+    if (this.sample) {
+      return null;
+    }
     const local = this.now() ? ` (${localTimeOfNextUtcMidnight(this.now()!)} your time)` : '';
     switch (this.feed.status()) {
       case 'limit':
         return {
           text: `Today's demo limit is reached. It starts again at 00:00 UTC${local}.`,
           retry: false,
+          kind: 'limit',
         };
       case 'full':
-        return { text: 'The demo is full right now.', retry: true };
+        return { text: 'The demo is full right now.', retry: true, kind: 'full' };
       case 'gave-up':
-        return { text: "The demo server didn't answer.", retry: true };
+        return { text: "The demo server didn't answer.", retry: true, kind: 'gave-up' };
       case 'paused':
-        return { text: 'Paused while this tab is in the background.', retry: false };
+        return {
+          text: 'Paused while this tab is in the background.',
+          retry: false,
+          kind: 'paused',
+        };
       case 'waking':
-        return { text: WAKING, retry: false };
+        return { text: WAKING, retry: false, kind: 'waking' };
     }
     const results = [this.stats(), this.restAlerts()];
     if (results.some((r) => r?.kind === 'paused')) {
-      return { text: `Live data is paused until 00:00 UTC${local}.`, retry: false };
+      return {
+        text: `Live data is paused until 00:00 UTC${local}.`,
+        retry: false,
+        kind: 'rest-paused',
+      };
     }
     if (this.feed.status() !== 'live' && results.some((r) => r?.kind === 'waking')) {
-      return { text: WAKING, retry: false };
+      return { text: WAKING, retry: false, kind: 'waking' };
     }
     return null;
   });
@@ -119,8 +193,35 @@ export class Dashboard {
       this.now.set(new Date());
       this.loadAlerts();
       this.feed.connect();
+      this.announcer.start(this.feed.events);
     });
-    inject(DestroyRef).onDestroy(() => this.feed.disconnect());
+    inject(DestroyRef).onDestroy(() => {
+      this.feed.disconnect();
+      this.announcer.stop();
+    });
+    // Count what arrives: new events sit at the front of the feed, before the last top one.
+    // The first events the feed shows (the server's snapshot) happened before the visitor came,
+    // so they set the starting point and aren't counted.
+    let top: string | null = null;
+    let started = false;
+    effect(() => {
+      const events = this.feed.events();
+      if (events.length === 0) {
+        top = null;
+        return;
+      }
+      const at = top === null ? events.length : events.findIndex((e) => e.id === top);
+      const fresh = !started ? [] : at === -1 ? events : events.slice(0, at);
+      started = true;
+      top = events[0].id;
+      if (fresh.length > 0) {
+        const flagged = fresh.filter((e) => e.event.flagged).length;
+        this.arrived.update((a) => ({
+          events: a.events + fresh.length,
+          flagged: a.flagged + flagged,
+        }));
+      }
+    });
     // On the server: if the fetch for stats or the model failed, the CDN keeps this page for
     // 30 s only (8b plan review, change 2).
     const responseInit = inject(RESPONSE_INIT, { optional: true });
@@ -159,15 +260,34 @@ export class Dashboard {
     return e.flagged;
   }
 
-  reasons(e: SlimEvent): string {
-    const rules = e.rule_hits.map((h) => h.code);
-    const model = e.flag_reasons.includes('MODEL') ? [`model ${e.anomaly_score.toFixed(3)}`] : [];
-    return [...rules, ...model].join(', ') || 'none';
+  /** Why an alert was raised, as short labels: each rule, then the model with its score. */
+  reasons(e: SlimEvent): { code: string; text: string; model: boolean }[] {
+    const rules = e.rule_hits.map((h) => ({ code: h.code, text: ruleName(h.code), model: false }));
+    const model = e.flag_reasons.includes('MODEL')
+      ? [{ code: 'Model', text: e.anomaly_score.toFixed(3), model: true }]
+      : [];
+    return [...rules, ...model];
+  }
+
+  open(e: SlimEvent): void {
+    this.selected.set(e);
+  }
+
+  togglePause(): void {
+    this.frozen.set(this.frozen() ? null : this.feed.events());
+  }
+
+  /** Bar width for a score, on the scale where the model's scores live. */
+  scoreWidth(score: number): number {
+    return Math.min(100, Math.max(4, ((score - 0.35) / 0.4) * 100));
   }
 }
 
 const WAKING =
   'Waking the demo server. It sleeps when nobody is watching and takes up to a minute.';
+
+/** Notices that offer the sample-data view, because live data isn't coming soon. */
+export const OFFERS_SAMPLE = new Set(['waking', 'limit', 'full', 'gave-up', 'rest-paused']);
 
 function setHeader(init: ResponseInit, name: string, value: string): void {
   if (init.headers instanceof Headers) {

@@ -1,11 +1,12 @@
 import { PLATFORM_ID, RESPONSE_INIT, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { ApiClient } from '../services/api-client';
-import { FeedStatus, LiveFeed } from '../services/live-feed';
+import { FEED_CLOCK, FeedStatus, LiveFeed } from '../services/live-feed';
 import { Alerts, FeedEvent, ModelInfo, SlimEvent, Stats } from '../services/models';
 import { Result } from '../services/results';
-import { Dashboard } from './dashboard';
+import { Dashboard, SAMPLE_MODE } from './dashboard';
 
 function event(n: number, extra: Partial<SlimEvent> = {}): SlimEvent {
   return {
@@ -81,6 +82,7 @@ function setup(
     pass?: number;
     platform?: string;
     responseInit?: ResponseInit;
+    sample?: boolean;
   } = {},
 ) {
   const feed = {
@@ -99,17 +101,27 @@ function setup(
       of(opts.alerts ?? { kind: 'ok' as const, value: { count: 0, events: [] } }),
     ),
   };
+  const clock = {
+    now: () => 0,
+    setTimeout: vi.fn(),
+    clearTimeout: vi.fn(),
+    setInterval: vi.fn(() => 1),
+    clearInterval: vi.fn(),
+  };
   TestBed.configureTestingModule({
     imports: [Dashboard],
     providers: [
+      provideRouter([]),
       { provide: PLATFORM_ID, useValue: opts.platform ?? 'browser' },
+      { provide: FEED_CLOCK, useValue: clock },
+      ...(opts.sample ? [{ provide: SAMPLE_MODE, useValue: true }] : []),
       { provide: LiveFeed, useValue: feed },
       { provide: ApiClient, useValue: api },
       ...(opts.responseInit ? [{ provide: RESPONSE_INIT, useValue: opts.responseInit }] : []),
     ],
   });
   const fixture = TestBed.createComponent(Dashboard);
-  return { fixture, feed, api, el: fixture.nativeElement as HTMLElement };
+  return { fixture, feed, api, clock, el: fixture.nativeElement as HTMLElement };
 }
 
 async function render(t: ReturnType<typeof setup>) {
@@ -174,7 +186,8 @@ describe('Dashboard', () => {
     ]);
     expect(rows.map((r) => r.classList.contains('flagged'))).toEqual([false, true, false]);
     expect(text(el.querySelectorAll('.tile')[3])).toContain('last 3 events');
-    expect(text(el.querySelectorAll('.tile')[3])).toContain('p50 2.0 ms · p99 3.0 ms');
+    expect(text(el.querySelectorAll('.tile')[3])).toContain('2.0 ms');
+    expect(text(el.querySelectorAll('.tile')[3])).toContain('p99 3.0 ms');
     expect(text(el.querySelector('.clock'))).toContain('2026-01-15 12:00 UTC');
   });
 
@@ -197,8 +210,8 @@ describe('Dashboard', () => {
     );
     const items = [...el.querySelectorAll('.alerts li')].map(text);
     expect(items.length).toBe(2);
-    expect(items[0]).toContain('R002');
-    expect(items[1]).toContain('model 0.610');
+    expect(items[0]).toContain('R002 Impossible travel');
+    expect(items[1]).toContain('Model 0.610');
   });
 
   it.each<[FeedStatus, string, boolean]>([
@@ -264,5 +277,114 @@ describe('Dashboard', () => {
     const server = setup({ platform: 'server' });
     await render(server);
     expect(server.api.alerts).not.toHaveBeenCalled();
+  });
+  it('marks a flagged row with the word Flagged, not colour alone', async () => {
+    const events = [2, 1].map((n) => ({ id: `${n}-0`, event: event(n, { flagged: n === 2 }) }));
+    const el = await render(setup({ events }));
+    const rows = [...el.querySelectorAll('[aria-labelledby="feed-h"] tbody tr')];
+    expect(text(rows[0])).toContain('Flagged');
+    expect(text(rows[1])).not.toContain('Flagged');
+  });
+
+  it('formats each amount in its own currency', async () => {
+    const events = [
+      { id: '2-0', event: event(2, { amount_minor: 125000, currency: 'NGN' }) },
+      { id: '1-0', event: event(1, { amount_minor: 4599, currency: 'GBP' }) },
+    ];
+    const el = await render(setup({ events }));
+    const amounts = [...el.querySelectorAll('[aria-labelledby="feed-h"] tbody td.num')].map(text);
+    expect(amounts).toEqual(['₦1,250.00', '£45.99']);
+  });
+
+  it('shows only flagged events when asked, and all again', async () => {
+    const events = [3, 2, 1].map((n) => ({ id: `${n}-0`, event: event(n, { flagged: n === 2 }) }));
+    const t = setup({ events });
+    const el = await render(t);
+    const [all, flagged] = [...el.querySelectorAll<HTMLButtonElement>('.seg button')];
+    flagged.click();
+    await t.fixture.whenStable();
+    expect(el.querySelectorAll('[aria-labelledby="feed-h"] tbody tr').length).toBe(1);
+    all.click();
+    await t.fixture.whenStable();
+    expect(el.querySelectorAll('[aria-labelledby="feed-h"] tbody tr').length).toBe(3);
+  });
+
+  it('freezes the table while paused, and catches up on resume', async () => {
+    const t = setup({ events: [{ id: '1-0', event: event(1) }] });
+    const el = await render(t);
+    const pause = el.querySelector<HTMLButtonElement>('.tools > .btn')!;
+    pause.click();
+    t.feed.events.set([
+      { id: '2-0', event: event(2) },
+      { id: '1-0', event: event(1) },
+    ]);
+    await t.fixture.whenStable();
+    expect(el.querySelectorAll('[aria-labelledby="feed-h"] tbody tr').length).toBe(1);
+    expect(text(pause)).toBe('Resume');
+    pause.click();
+    await t.fixture.whenStable();
+    expect(el.querySelectorAll('[aria-labelledby="feed-h"] tbody tr').length).toBe(2);
+  });
+
+  it('opens the details of a clicked event, and closes them', async () => {
+    const events = [
+      {
+        id: '1-0',
+        event: event(1, {
+          flagged: true,
+          flag_reasons: ['RULE'],
+          rule_hits: [{ code: 'R001', severity: 'HIGH', detail: '6 prior txns in 1h' }],
+        }),
+      },
+    ];
+    const t = setup({ events });
+    const el = await render(t);
+    el.querySelector<HTMLButtonElement>('.row-btn')!.click();
+    await t.fixture.whenStable();
+    const detail = el.querySelector('app-event-detail');
+    expect(text(detail)).toContain('R001 Velocity burst');
+    expect(text(detail)).toContain('A rule caught it.');
+    expect(text(detail)).toContain("against the model's threshold of 0.573");
+    el.querySelector<HTMLButtonElement>('app-event-detail .x')!.click();
+    await t.fixture.whenStable();
+    expect(el.querySelector('app-event-detail')).toBeNull();
+  });
+
+  it('counts events and flags that arrive after the page opened', async () => {
+    const t = setup({ events: [{ id: '1-0', event: event(1) }] });
+    const el = await render(t);
+    expect(text(el.querySelectorAll('.tile')[0])).toContain('in the latest window');
+    t.feed.events.set([
+      { id: '3-0', event: event(3, { flagged: true }) },
+      { id: '2-0', event: event(2) },
+      { id: '1-0', event: event(1) },
+    ]);
+    await t.fixture.whenStable();
+    expect(text(el.querySelectorAll('.tile')[0])).toContain('+2 since you arrived');
+    expect(text(el.querySelectorAll('.tile')[1])).toContain('+1 since you arrived');
+  });
+
+  it('labels the flag rate with its window and the offline rate', async () => {
+    const el = await render(setup());
+    expect(text(el.querySelectorAll('.tile')[2])).toContain(
+      'last 480 events · 1.37% in offline tests',
+    );
+  });
+
+  it('offers the sample data while the demo server wakes', async () => {
+    const el = await render(setup({ status: 'waking' }));
+    expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/sample');
+  });
+
+  it('labels the sample-data view and shows no notice there', async () => {
+    const el = await render(setup({ sample: true, status: 'waking' }));
+    expect(text(el.querySelector('.sample-banner'))).toContain('Sample data.');
+    expect(text(el.querySelector('.status'))).toBe('Sample data');
+    expect(el.querySelector('.notice')).toBeNull();
+  });
+
+  it('shows the live light when the socket is live', async () => {
+    const el = await render(setup());
+    expect(text(el.querySelector('.status'))).toBe('Live');
   });
 });
