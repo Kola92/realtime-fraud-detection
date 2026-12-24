@@ -36,9 +36,7 @@ describe('ApiClient', () => {
   ])('maps HTTP %i to %s', async (status, kind) => {
     const { api, http } = setup();
     const result = firstValueFrom(api.model());
-    http
-      .expectOne('http://localhost:8000/api/v1/model')
-      .flush('x', { status, statusText: 'x' });
+    http.expectOne('http://localhost:8000/api/v1/model').flush('x', { status, statusText: 'x' });
     expect(((await result) as Result<unknown>).kind).toBe(kind);
   });
 
@@ -72,7 +70,9 @@ describe('ApiClient', () => {
   it(`asks the browser for ${ALERTS_LIMIT} alerts`, async () => {
     const { api, http } = setup();
     const result = firstValueFrom(api.alerts());
-    http.expectOne(`http://localhost:8000/api/v1/alerts?limit=${ALERTS_LIMIT}`).flush({ count: 0, events: [] });
+    http
+      .expectOne(`http://localhost:8000/api/v1/alerts?limit=${ALERTS_LIMIT}`)
+      .flush({ count: 0, events: [] });
     expect((await result).kind).toBe('ok');
   });
 });

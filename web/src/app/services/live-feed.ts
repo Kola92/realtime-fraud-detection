@@ -30,14 +30,7 @@ export const CLOSE_TRY_AGAIN = 1013;
  * looks like any failed connect: it backs off and then gives up.
  */
 export type FeedStatus =
-  | 'idle'
-  | 'connecting'
-  | 'live'
-  | 'waking'
-  | 'limit'
-  | 'full'
-  | 'gave-up'
-  | 'paused';
+  'idle' | 'connecting' | 'live' | 'waking' | 'limit' | 'full' | 'gave-up' | 'paused';
 
 export interface SocketLike {
   onopen: ((ev: unknown) => void) | null;
