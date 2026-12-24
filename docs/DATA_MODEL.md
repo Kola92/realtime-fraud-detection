@@ -13,7 +13,12 @@ producer, scorer and API share. Money is always integer minor units
 | txn.dead | scorer | operators | invalid or repeatedly failing messages, with reason |
 
 Each stream entry has two fields: `v` (schema version, integer) and
-`payload` (one JSON document).
+`payload` (one JSON document). Entries the hosted demo publishes carry a
+third, optional field, `pass` (an integer as text): which pass through the
+demo's timeline the event belongs to. The scorer copies it from a txn.raw
+entry onto the txn.scored entry it writes, and the API clears its windows
+when it changes (step 8a commit 4b, ADR-016 D11). It is outside the payload,
+so neither `TransactionEvent` nor `ScoredEvent` changes and `v` stays 1.
 
 ## 2. TransactionEvent (txn.raw, v=1)
 

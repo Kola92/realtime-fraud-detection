@@ -1013,3 +1013,73 @@ x 20.
 
 **Laptop:** `tests/test_live.py` has 8 unmarked tests (the hub, the caps and the budget with
 fakes), which run there. The API helpers moved to `tests/apikit.py`.
+
+## Entry 29: The demo process (step 8a, commit 4b)
+
+`python -m fraudsvc.demo` runs the API on the event loop and the scorer and producer in their
+own threads (ADR-015 D1), over the timeline Chat 2 measured: 300 accounts, 60 days, seed 44,
+published from day 14 (`demo/timeline.py`).
+
+**Seeding** (`demo/seed.py`, ADR-014 Amendment 5). Days 0 to 13 run through
+`RedisStateStore`'s own code against `demo/memory_redis.py`. Only each account's final keys are
+written to Redis, byte for byte what `record()` writes (a test compares raw `ZRANGE` and
+`HGETALL` for every key). It runs in the scorer's thread, fenced per batch, with the lease
+renewed inline. It is paced so no one-second window holds more than 60 commands. A fake-clock
+test checks every window, and the first version of the pacer failed it: "wait n/60 after
+sending n" lets a later burst land in the same second. The pacer now looks back over the last
+second before each batch. The cursor is set last.
+
+**Sandbox run of the real thing** (the trained 200-tree model, 300 x 60, seed 44, 1 a second, one
+WebSocket viewer for 40 s):
+- seeding: 9,711 warm-up events, 2,583 commands, 43.2 s;
+- peak memory (`VmHWM`): 249 MB, against Render's 512 MB;
+- traffic: 21 events streamed, 0 dead letters;
+- `/ready`: `"scorer": true`, and `/api/v1/stats`: `pass` 1;
+- SIGTERM: the lease released, and the cursor equal to the 21 published.
+That run also showed the first viewer waiting up to 30 s for `demo:active`. The first viewer now
+triggers a refresh at once (tested).
+
+**The cursor** moves in the same `MULTI` as the `XADD`, with the daily count's `INCR` and
+`EXPIRE`, through a new `also` hook on `Publisher.publish`. A test kills the producer right after
+event 5's transaction. The next start publishes nothing twice: every `txn_id` appears exactly
+once in txn.raw.
+
+**The loop.** At the end of the timeline the producer waits for a backlog of 0 and asks the
+scorer thread to loop. That thread deletes the cursor and increments `demo:pass` in one fenced
+transaction, then seeds again, which clears `acct:*`, `dedupe:*` and `fail:*` first.
+
+**The pass marker** (ADR-016 D11) rides outside the payload as a `pass` field on txn.raw, copied
+to txn.scored (DATA_MODEL section 1). The reader clears its windows when it changes. A test runs
+into pass 2 and checks the reader holds only pass-2 events and reports pass 2, and that a planted
+`fail:` key is gone.
+
+**The process** (`demo/process.py`, `demo/roles.py`):
+- The scorer thread retries the lease every 2 s while another instance holds it. `/health` stays
+  200 and `/ready` shows `"scorer": false`.
+- The producer starts only after the lease is held and seeding is done. It publishes only while
+  `demo:active` exists and under the daily event cap.
+- A watcher checks the threads every second and stops the server with exit status 1 if one ends
+  unexpectedly.
+- Shutdown stops the producer, then the scorer, which releases the lease. A test caught the first
+  version joining the threads in the wrong order.
+- `MONITOR` on the whole demo process: every command on a truth key is an `HSET` or `EXPIRE` from
+  the producer's connection.
+- The demo producer, unlike `fraudsvc.producer`, restarts on a non-empty stream by design. Two
+  restart tests cover it.
+
+**`scripts/check_model.py`** fails a build unless the model card's threshold is the one in
+`api/offline_metrics.json`, to 12 significant digits. Render's build command runs it after
+`train_model.py` (8c).
+
+**Mutants, each caught:**
+- pacing removed;
+- the cursor set outside the publish transaction;
+- the cursor set before the state;
+- dedupe marks kept at the loop (the loop test fails too);
+- `fail:` keys kept;
+- the watcher ignoring a dead thread;
+- the producer starting before the lease;
+- the reader not clearing on a new pass.
+
+**Laptop:** `tests/test_check_model.py` (4 tests) and the 4 unmarked tests in
+`tests/test_demo_seed.py` run there. The process tests need Redis.

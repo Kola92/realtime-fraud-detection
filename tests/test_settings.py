@@ -22,7 +22,12 @@ from fraudsvc.core.settings import (
 )
 
 LOCAL = {"REDIS_URL": "redis://127.0.0.1:6379/0"}
-ENTRY_POINTS = ("fraudsvc.api.__main__", "fraudsvc.scorer.__main__", "fraudsvc.producer.__main__")
+ENTRY_POINTS = (
+    "fraudsvc.api.__main__",
+    "fraudsvc.scorer.__main__",
+    "fraudsvc.producer.__main__",
+    "fraudsvc.demo.__main__",
+)
 
 
 def clean_env():

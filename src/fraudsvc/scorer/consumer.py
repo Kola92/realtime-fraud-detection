@@ -317,12 +317,11 @@ class Scorer:
             self._store.stage_record(
                 pipe, event, to_ngn_minor(event.amount_minor, event.currency), state
             )
-            pipe.xadd(
-                names.scored,
-                {"v": SCHEMA_VERSION, "payload": scored.model_dump_json()},
-                maxlen=MAXLEN_SCORED,
-                approximate=True,
-            )
+            out = {"v": SCHEMA_VERSION, "payload": scored.model_dump_json()}
+            pass_number = fields.get(b"pass", fields.get("pass"))
+            if pass_number is not None:  # the demo's pass through its timeline (Chat 2, 3B)
+                out["pass"] = _text(pass_number)
+            pipe.xadd(names.scored, out, maxlen=MAXLEN_SCORED, approximate=True)
             pipe.set(dedupe_key, "1", ex=self._config.dedupe_ttl_s)
             pipe.xack(names.raw, GROUP, entry_id)
             self._execute(pipe, account)

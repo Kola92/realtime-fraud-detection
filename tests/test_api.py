@@ -306,7 +306,7 @@ def test_health_needs_no_redis(api):
 def test_ready_when_redis_the_group_and_the_reader_are_up(api, redis_client):
     status, _, body = api.get("/ready")
     assert status == 200
-    assert body == {"ready": True, "redis": True, "group": True, "reader": True}
+    assert body == {"ready": True, "redis": True, "group": True, "reader": True, "scorer": None}
     assert redis_client.ttl(api.names.keepalive) > 0  # the keepalive write (ADR-015 D7)
 
 
@@ -341,6 +341,7 @@ def test_stats_count_the_window(api):
     assert sum(b["count"] for b in body["score_buckets"]) == 40
     assert body["first_occurred_at"].startswith("2026-01-15T12:00:00")
     assert (body["invalid_scored"], body["scored_gaps"]) == (0, 0)
+    assert body["simulated_time"] is True and body["pass"] is None
 
 
 @pytest.mark.redis

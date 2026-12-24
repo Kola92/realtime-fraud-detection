@@ -257,7 +257,8 @@ def test_snapshot_then_live_with_stream_ids(redis_client, stream, tmp_path):
             entry = add(redis_client, stream, scored(40, flagged=True))
             live = receive(ws)
     assert snapshot["type"] == "snapshot" and len(snapshot["events"]) == 40
-    assert live == {"type": "event", "id": entry, "event": live["event"]}
+    assert live == {"type": "event", "pass": None, "id": entry, "event": live["event"]}
+    assert snapshot["pass"] is None  # no pass marker outside the demo
     assert uuid.UUID(live["event"]["txn_id"]).int - 1 == 40
     assert "features" not in live["event"]
 
@@ -381,3 +382,13 @@ def test_stats_report_the_limit(redis_client, stream, tmp_path):
     redis_client.set(stream.demo_published(today.day), 10)
     with server(stream, tmp_path, today=today, daily_event_cap=10) as srv:
         assert srv.get("/api/v1/stats")[2]["demo_limit_reached"] is True
+
+
+@pytest.mark.redis
+def test_the_first_viewer_marks_the_demo_active_at_once(redis_client, stream, tmp_path):
+    """Not at the next 30 s refresh: the producer waits for demo:active before publishing."""
+    settings = settings_for(stream.prefix, tmp_path, allowed_origins=(ORIGIN,))
+    app = create_app(settings, reader_block_ms=50, refresh_s=60.0, today=Today())
+    with Server(app) as srv, connect(srv.ws + "/ws/events", origin=ORIGIN) as ws:
+        receive(ws)
+        wait_for(lambda: redis_client.exists(stream.demo_active), timeout=2)

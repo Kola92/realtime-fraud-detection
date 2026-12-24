@@ -92,6 +92,7 @@ def create_app(
     max_viewers: int = MAX_VIEWERS,
     refresh_s: float = REFRESH_S,
     today: Callable[[], str] = utc_day,
+    scorer_ready: Callable[[], bool] | None = None,
 ) -> FastAPI:
     names = StreamNames(settings.prefix)
     hub = Hub(
@@ -115,6 +116,7 @@ def create_app(
         while True:
             await asyncio.sleep(refresh_s)
             await refresh_once(client)
+
     try:
         card: ModelCard | None = read_card(settings.model_dir)
     except FileNotFoundError:
@@ -164,9 +166,7 @@ def create_app(
     # Added innermost first: gzip, then the byte budget (so it counts compressed bytes), then
     # CORS outermost (so a 429 still carries the CORS header and the browser can read it).
     app.add_middleware(GZipMiddleware, minimum_size=GZIP_MIN_BYTES)
-    app.add_middleware(
-        RestBudget, counter=rest_bytes, cap=settings.daily_rest_bytes, today=today
-    )
+    app.add_middleware(RestBudget, counter=rest_bytes, cap=settings.daily_rest_bytes, today=today)
     if settings.allowed_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -182,7 +182,8 @@ def create_app(
 
     @app.get("/ready", response_model=Ready, tags=["ops"])
     async def ready(response: Response) -> Ready:
-        """Redis answers, the scorers' group exists and the reader is healthy. Cached for 5 s.
+        """Redis answers, the scorers' group exists, the reader is healthy and, in the demo
+        process, the scorer holds the lease. Cached for 5 s.
         Writes one short-lived key, so the free database sees activity (ADR-015 D7)."""
         cached_at, cached = app.state.ready_cache
         if cached is None or time.monotonic() - cached_at >= READY_CACHE_S:
@@ -198,11 +199,13 @@ def create_app(
                 )
             except redis.RedisError:
                 pass
+            scorer = None if scorer_ready is None else scorer_ready()
             cached = Ready(
-                ready=redis_ok and group_ok and app.state.reader.healthy,
+                ready=redis_ok and group_ok and app.state.reader.healthy and scorer is not False,
                 redis=redis_ok,
                 group=group_ok,
                 reader=app.state.reader.healthy,
+                scorer=scorer,
             )
             app.state.ready_cache = (time.monotonic(), cached)
         if not cached.ready:
@@ -235,6 +238,7 @@ def create_app(
             invalid_scored=reader.invalid_scored,
             scored_gaps=reader.scored_gaps,
             demo_limit_reached=hub.limited(),
+            pass_number=reader.pass_number,
         )
 
     @app.websocket("/ws/events")
@@ -249,8 +253,17 @@ def create_app(
             return
         viewer = Viewer(websocket)
         snapshot = hub.join(viewer, app.state.reader.events)  # no await before this returns
+        if len(hub.viewers) == 1:
+            # The first viewer: mark the demo active now, not at the next 30 s refresh, so
+            # events start flowing within a second of opening the page.
+            asyncio.ensure_future(refresh_once(app.state.redis))
         try:
-            await websocket.send_text(json.dumps({"type": "snapshot", "events": snapshot}))
+            message = {
+                "type": "snapshot",
+                "pass": app.state.reader.pass_number,
+                "events": snapshot,
+            }
+            await websocket.send_text(json.dumps(message))
         except Exception:  # noqa: BLE001 - the client went away before the snapshot
             hub.leave(viewer)
             return
