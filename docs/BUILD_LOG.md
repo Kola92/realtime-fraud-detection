@@ -1517,3 +1517,11 @@ fails one.
 
 Tests: Python, one extended (the restart's log line).
 
+
+## Entry 47: CI runs the Redis tests on Redis 8 too (step 8c-4)
+
+- New job `test-redis-8`: the redis-marked tests against `redis:8.8.6`, the newest 8.8 patch and
+  the demo host's version, beside `test-redis` on 7.0.15 (Chat 2's 8c-4 review, section 3).
+  `suite-complete` checks that both pass the same number of tests. 7.0.15 stays while the sandbox
+  runs it; dropping it later is a decision of its own. A separate job rather than a matrix,
+  because matrix legs share one output and the counts have to be compared.
