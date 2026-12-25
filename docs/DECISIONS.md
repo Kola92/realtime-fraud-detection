@@ -1538,10 +1538,10 @@ live outside the repo:
   region), 30 MB, 100 ops/sec, 30 connections, $0, no card. Eviction set to `noeviction` (the
   default was `volatile-lru`, which drops keys that have a TTL, and the truth and dedup keys do),
   so a full database refuses writes rather than losing state quietly. Version 8.8, the newest
-  offered; CI tests against Redis 7.0.15, and every command the code uses exists in both. TLS is
-  off: the URL is `redis://`, so the password and data cross between Render and AWS in
-  Frankfurt unencrypted. Turning TLS on needs redis-py to trust Redis Cloud's own CA certificate
-  first, so it waits for its own commit. Kola typed the URL into Render's form only.
+  offered; CI tests against both 7.0.15 and 8.8.6 from step 8c-4 (Correction below). No TLS: Redis's
+  documentation says "TLS is not available for Free Redis Cloud Essentials plans" (read 25 Dec), so
+  ADR-014 D4's no-TLS trade-off and its mitigations stand. Kola typed the URL into Render's form
+  only.
 - **Render:** Blueprint `fraudsvc`, service `fraudsvc-api`, free, Frankfurt,
   `https://fraudsvc-api.onrender.com`. First deploy of `8e3011e`: 2 min 52 s from start to live,
   model training and `check_model.py` included. Seeding took 52.3 s (300 accounts, 9,833 warm-up
@@ -1554,8 +1554,15 @@ live outside the repo:
   build step, redeploy, then set it back to the same command.
 - **Render redeployed once by itself** when that Vercel production deploy finished (trigger
   `new_commit`, same commit), probably because Vercel's GitHub check made `checksPass` fire again.
-  It costs one restart and one seeding (about a minute, 2,580 commands). To be watched on the next
-  commit before anything is changed.
+  It cost one restart and no seeding (Correction below). To be watched on the next commit before
+  anything is changed.
+- **Correction (25 Dec, from Chat 2's review of this amendment):** the first version said TLS
+  "waits for its own commit" and that the self-redeploy cost "one seeding". Both were guesses, and
+  both were wrong. The free plan has no TLS at all. The logs show one seeding only, at 12:24:42 UTC
+  by the first instance; the second instance, started at 12:35:35, found `demo:cursor` and resumed
+  without a log line. It now logs "resuming at cursor N, pass P: state kept, no seeding", and the
+  restart test checks that line and the absence of a seeding. CI's Redis image now also runs the
+  demo host's version, 8.8.6, beside 7.0.15.
 
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
@@ -1930,7 +1937,9 @@ from spending the day's caps, and which headers protect a page that shows text f
   arrived" while events streamed in. The browser now asks for `/api/v1/stats` every 15 s while the
   feed is live (the server's window is in memory, so this costs no Redis commands), and only an
   answer that loaded replaces the tiles. No refresh on the server, on the sample page or with no
-  API.
+  API. Cost (Chat 2): `live` ends at the daily message cap, 30,000 viewer messages at about one
+  event a second, so at most about 30,000 viewer-seconds a day, about 2,000 refreshes of about
+  1 KB, about 2 MB a day, inside the 15 MB REST budget of ADR-015.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else

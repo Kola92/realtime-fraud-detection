@@ -1506,3 +1506,14 @@ Tests: web 4 new (refresh while live, none while not live, a failed refresh keep
 refresh with no API, on the sample page or on the server). Mutant: tiles ignoring the refresh
 fails one.
 
+## Entry 46: two corrections, and the restart says so (step 8c-4)
+
+- Chat 2's review of the live deploy caught two guesses in my status: the free plan has no TLS
+  at all (Redis's documentation), and Render's self-redeploy did not seed again (the logs show
+  one seeding, by the first instance). ADR-015 Amendment 3 carries a Correction.
+- A restart now logs "resuming at cursor N, pass P: state kept, no seeding". The restart test
+  checks that line and that nothing seeded. Mutant (always seed) fails it.
+- ADR-017 D22 now has the refresh's cost: about 2 MB a day at the message cap.
+
+Tests: Python, one extended (the restart's log line).
+

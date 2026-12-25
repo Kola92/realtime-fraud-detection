@@ -4,6 +4,7 @@ test needs it.
 """
 
 import asyncio
+import logging
 import os
 import time
 import uuid
@@ -82,7 +83,7 @@ def txn_ids(client, stream, pass_number="1"):
 
 
 def test_a_restart_continues_from_the_cursor_with_no_duplicates(
-    redis_client, names, model, timeline
+    redis_client, names, model, timeline, caplog
 ):
     first = roles_for(names, model, timeline, rate_per_s=50.0)
     first.start()
@@ -90,9 +91,16 @@ def test_a_restart_continues_from_the_cursor_with_no_duplicates(
     first.stop()
     assert redis_client.exists(names.lease) == 0
     assert 10 <= first.published < len(timeline.live), "the stop must fall inside the pass"
+    cursor = int(redis_client.get(names.demo_cursor))
 
+    caplog.set_level(logging.INFO, logger="fraudsvc")
+    caplog.clear()
     second = roles_for(names, model, timeline)
     second.start()
+    wait_for(lambda: second.seeded.is_set(), timeout=20)
+    # The restart says so in the logs and doesn't seed (8c-4 review, item 2).
+    assert f"resuming at cursor {cursor}, pass 1" in caplog.text
+    assert "seeded" not in caplog.text
     total = len(timeline.live)
     wait_for(lambda: len(txn_ids(redis_client, names.scored)) >= total, timeout=30)
     second.stop()

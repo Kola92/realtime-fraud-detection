@@ -134,8 +134,17 @@ class DemoRoles:
                 self.stop_scorer.wait(self._lease_retry_s)
         self.lease_held.set()
         try:
-            if not self._sc.exists(self._names.demo_cursor):
+            cursor = self._sc.get(self._names.demo_cursor)
+            if cursor is None:
                 self._seed()
+            else:
+                # The restart path in the logs (8c-4 review, item 2): no seeding, no keys cleared.
+                demo_pass = self._sc.get(self._names.demo_pass)
+                log.info(
+                    "resuming at cursor %s, pass %s: state kept, no seeding",
+                    int(cursor),
+                    int(demo_pass or 1),
+                )
             self.seeded.set()
             while not self.stop_scorer.is_set():
                 if self.loop_requested.is_set():
