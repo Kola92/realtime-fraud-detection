@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,9 @@ from fraudsvc.core.settings import Settings
 from fraudsvc.scorer.model import save_model
 
 ROOT = Path(__file__).resolve().parents[1]
-PASSWORD = "s3cret-Pa55word-0f-the-free-db"
+# Made fresh on every run, so no password-like literal sits in the repo for secret scanners to
+# flag (GitGuardian flagged the earlier fixed string in 0f94b63; it was never a real credential).
+PASSWORD = f"test-only-{uuid.uuid4().hex}"
 # A refused port on this machine: every connection fails fast, through redis-py's error path.
 URL = f"redis://default:{PASSWORD}@127.0.0.1:1/0"
 
