@@ -1535,3 +1535,14 @@ Tests: Python, one extended (the restart's log line).
 
 Tests: Python 3 new (two for the line's arithmetic, no Redis; one that the scorer logs it once
 per 100 events, Redis). Mutant (`>` for `>=`) fails the Redis one.
+
+## Entry 49: no light flash before the dark theme (step 8c-4)
+
+- Kola saw the live page paint light for a moment, then turn dark. Cause: critical-CSS inlining
+  kept only the global rules matching the server's HTML (no `data-theme` there) and deferred the
+  full stylesheet past the first paint. Production now turns that inlining off, so the 2.4 KB
+  sheet loads before painting. ADR-017 D23.
+
+Tests: two new SSR smoke checks (the stylesheet isn't deferred; it holds the dark rules). With
+inlining back on, the first fails.
+

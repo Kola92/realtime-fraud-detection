@@ -1944,6 +1944,15 @@ from spending the day's caps, and which headers protect a page that shows text f
   API. Cost (Chat 2): `live` ends at the daily message cap, 30,000 viewer messages at about one
   event a second, so at most about 30,000 viewer-seconds a day, about 2,000 refreshes of about
   1 KB, about 2 MB a day, inside the 15 MB REST budget of ADR-015.
+- **D23. The global stylesheet blocks the first paint** (step 8c-4, Kola on the live site). With
+  Angular's default critical-CSS inlining, the build kept only the global rules that match the
+  server's HTML, which has no `data-theme` attribute, and loaded the full sheet after the first
+  paint (`media="print"`, swapped on load). So a visitor with a saved dark choice, or a dark
+  system setting, saw a light page for a moment before it turned dark. Production now sets
+  `inlineCritical: false`: the 2.4 KB sheet (about 1 KB gzipped) is a normal stylesheet link that
+  the browser reads before painting, after the inline script has set `data-theme`. Cost: one
+  render-blocking request for a small, hashed, cacheable file. The SSR smoke test checks that the
+  link isn't deferred and that the sheet holds the dark rules; with inlining back on, it fails.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else
