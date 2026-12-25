@@ -1467,6 +1467,10 @@ the service's remote-Redis switch not opening the test suite to a remote databas
   build theirs the same way. A one-time scan of every blob in the history with detect-secrets
   1.5.0 found only those three test placeholders, hex hashes and npm integrity hashes.
 - With no API configured, the dashboard's tiles show a dash instead of the loading dots.
+- Kola's laptop run of 6ebaec8 failed the two password tests: they looked for Linux's
+  "Error 111", and Windows words a refused connection as "Error 22" or WinError 10061. They now
+  look for the refused address or `ConnectionRefusedError`, which both systems print. CI runs on
+  Linux only, so the laptop run is the one that catches wording like this.
 - ADR-015 Amendment 2 records that `FRAUDSVC_API_URL` is set on Vercel for Production only.
 
 Tests: Python, none new (two existing tests now use random passwords; mutants still fail them).
