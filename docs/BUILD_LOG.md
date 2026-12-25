@@ -1482,9 +1482,11 @@ Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
   `pytest -m "not redis"` with slow tests on, the same timer and limits. `suite-complete` checks
   it passed as many tests as `test-core`. Kola's laptop run still gates the merge.
 - Its first run passed 284, like `test-core`, but took 101 s, over the 90 s refactor trigger. The
-  demo case of the password test took 66 s: Windows retries a refused connection for about 2 s,
-  and redis-py retries inside its own retries, so the demo needed about a minute to give up. The
-  test now points both processes at a local port that accepts and resets each connection, which
-  fails fast on every system, and checks that redis-py's error names that port. Linux: 4.6 s for
-  the file, down from about 5. The same delay likely cut the demo's last traceback line on the
-  laptop, since the test stops the process at 60 s.
+  demo case of the password test took 66 s. Cause, found with a one-off Windows run of the demo
+  alone (it exits in 3.6 s there): the test sent the demo's output to a pipe it didn't read until
+  the end. The demo's start-up traceback is about 5 KB, more than a Windows pipe holds, so the
+  demo blocked writing it and was stopped at the test's 60 s deadline, with the traceback's last
+  line unwritten. That is also why the laptop's output at 6ebaec8 lacked that line. The output
+  now goes to a file, and the test checks redis-py's "connecting to 127.0.0.1:1", which both
+  systems print once the line is written. A first fix that blamed Windows' slow refused
+  connections (4c31d18) was wrong and is undone here.
