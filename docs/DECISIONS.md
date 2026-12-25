@@ -1613,17 +1613,26 @@ with no source wasn't measured.
   not checked key by key.
 - Outbound: 0.40 MB in the 14:00 hour, close to about 650 events at 620 B per WebSocket message.
 
-**Why the model step takes up to 100 ms (measured, with one limit).** The model needs about 16 to
-18 ms of the scorer thread's CPU every time; its wall time swings from about the same (p50 15.9 ms
-at 15:33:43) to about 100 ms (p50 101.0 ms at 15:30:23 and 15:38:43), and p95 is 103 to 110 ms in
-seven of those eight windows. So up to about 90 ms of a step is the thread waiting, not computing,
-which fits CPU quota throttling under the 0.15 limit (Correction 2) with the API and producer sharing the process. The write shows the
-same pattern: 0.5 ms of CPU, p95 wall often 81 to 84 ms. Thread CPU only shows that the scorer
-thread wasn't running; it doesn't name what held it, so "the quota" is the fitting explanation, not
-a separately proven one. Scoring one row is expected to run in the calling thread (default
-`n_jobs`); not separately verified on the live box. Earlier readings (59.8 ms median at 12:35,
-about 95 ms in the 14:12 to 14:17 windows) fit the same pattern; the model code was
-the same for both.
+**Why the model step takes up to 100 ms.** On Render's free instance (0.15 CPU), the model step
+needs about 16 to 18 ms of CPU (p50, the scorer thread's own CPU time) but often takes about 100 ms
+of wall time: p50 from 15.9 ms (15:33:43) to 101.0 ms (15:30:23 and 15:38:43), p95 103 to 110 ms in
+seven of the eight windows since `8bf201b`. The difference is the thread waiting, not computing
+(proven by the two columns). The write shows the same pattern: 0.5 ms of CPU, p95 wall often 81 to
+84 ms. Why it waits is not proven; two candidates:
+1. **CPU throttling on the 0.15 CPU instance (most consistent).** The jumps of about 85 to 90 ms
+   are close to the rest of a 100 ms scheduling period, and total process CPU stays low on average
+   (0.012 to 0.026 cores), as short bursts held back inside each period would give. One wrinkle: a
+   strict 15 ms per 100 ms quota could never finish a 16 to 17 ms call in one period, yet in some
+   windows half the calls did (p50 wall equal to CPU). So Render's limit is probably not a plain
+   quota and allows some bursting; the exact mechanics aren't visible on the free plan.
+2. **Python's GIL (less likely).** The API and producer threads could hold the interpreter lock
+   while the scorer waits, but hand-offs come about every 5 ms and those threads use little CPU, so
+   they can't account for regular jumps of 85 to 90 ms.
+
+Scoring one row is expected to run in the calling thread (default `n_jobs`); not separately
+verified on the live box. At 1 to 1.5 events a second this costs nothing visible. A paid instance
+with more CPU should remove it (not tested). Earlier readings (59.8 ms median at 12:35, about 95 ms
+in the 14:12 to 14:17 windows) fit the same pattern; the model code was the same for both.
 
 **Decision: the model stays as it is.** Fewer trees would change the threshold and the ADR-013
 results. At the demo's 1 to 1.5 events a second, up to about 100 ms per step is fine: a step's own
@@ -1874,7 +1883,9 @@ from spending the day's caps, and which headers protect a page that shows text f
   enforces and tests the 403.
 - **D6. Hidden tabs.** After 60 s hidden (Page Visibility API), the page closes the socket
   normally (1000) and says "Paused while this tab is in the background". Visible again, it
-  reconnects, except after `limit`.
+  reconnects, except after `limit`. In Chromium on Windows a window fully covered by another
+  window also counts as hidden, so the pause can start without switching tabs (seen live on 25 Dec:
+  Kola's session paused about 2 minutes in while another window covered the browser).
   - *Problem solved:* a tab left open in the background kept Render awake, spending free hours
     shared with MedTrack, and spent the 5,000-event and 30,000-message caps on nobody.
   - *Traded away:* someone watching the feed in a second window that isn't focused but is visible
