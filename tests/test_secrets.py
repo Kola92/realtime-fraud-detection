@@ -105,6 +105,10 @@ def test_no_process_prints_the_password(tmp_path, module):
     everything = output + "\n".join(bodies)
     if module == "fraudsvc.api":
         assert len(bodies) >= 3, f"the API never answered over HTTP:\n{output}"
-    # The connection-error path ran: redis-py's refusal is in the output.
-    assert "Error 111" in everything, output
+    # The connection-error path ran. The wording is the OS's own: Linux says "Error 111", Windows
+    # "Error 22" or WinError 10061, and the demo's last traceback line can be missing on Windows.
+    # So look for what every platform prints: the refused address, or the refusal's type.
+    assert "connecting to 127.0.0.1:1" in everything or "ConnectionRefusedError" in everything, (
+        output
+    )
     assert PASSWORD not in everything
