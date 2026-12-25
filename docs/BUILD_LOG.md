@@ -1490,3 +1490,19 @@ Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
   now goes to a file, and the test checks redis-py's "connecting to 127.0.0.1:1", which both
   systems print once the line is written. A first fix that blamed Windows' slow refused
   connections (4c31d18) was wrong and is undone here.
+
+## Entry 45: the demo is live (step 8c-4)
+
+- Redis Cloud Free in Frankfurt, the Render service from `render.yaml`, and `FRAUDSVC_API_URL` on
+  Vercel for Production. ADR-015 Amendment 3 records the settings, the first deploy's timings and
+  two surprises (a redeploy that skipped itself, and a Render restart set off by Vercel's check).
+- First live check in a browser: status Live, 44 events in about a minute, scoring median 59.8 ms
+  and p99 162.1 ms over those 44. Redis is in the same city, so most of that is likely the free
+  server's 0.1 CPU; the measurements split it.
+- The summary tiles stayed at 0 on a fresh server (ADR-017 D22); they now refresh every 15 s
+  while live.
+
+Tests: web 4 new (refresh while live, none while not live, a failed refresh keeps the counts, no
+refresh with no API, on the sample page or on the server). Mutant: tiles ignoring the refresh
+fails one.
+
