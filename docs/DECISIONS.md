@@ -1339,7 +1339,7 @@ what CORS and origin rules apply.
 | Render changelog, 24 Feb 2026 | Incoming WebSocket messages on an existing connection now delay spin-down |
 | Render, "WebSockets on Render" | No maximum connection duration; connections close when the instance is replaced, with a 30 s SIGTERM window; pings both ways and reconnect with exponential backoff recommended |
 | Render, "Outbound bandwidth" | Hobby: 5 GB a month. WebSocket responses to browsers are billed. With no payment method, over the limit "Render spins down your workspace's services until the start of the next month", which includes MedTrack |
-| Render, compute plans | Free web service: 0.1 CPU, 512 MB RAM |
+| Render, compute plans | Free web service: 0.1 CPU, 512 MB RAM (the live service's limit is 0.15 CPU: Amendment 3, Correction 2) |
 | Render, "Outbound IP addresses" | "Outbound IP ranges are shared across *all* services in the same region"; static IPs are a paid feature |
 | Redis Cloud, "Essentials plans" | Free 30 MB: 30 connections, 100 ops/sec, 5 GB monthly network bandwidth, "CIDR allow rules: 1" |
 | Redis Cloud, "Configure CIDR allow list" | "This feature is not supported on free Redis Cloud Essentials plans" (contradicts the plan table) |
@@ -1567,6 +1567,12 @@ live outside the repo:
   without a log line. It now logs "resuming at cursor N, pass P: state kept, no seeding", and the
   restart test checks that line and the absence of a seeding. CI's Redis image now also runs the
   demo host's version, 8.8.6, beside 7.0.15.
+- **Correction 2 (25 Dec, Chat 2's review of the first measurements):** this ADR assumed a 0.1
+  CPU limit, from Render's compute plans page. Render's own metrics for `fraudsvc-api` report
+  `cpu_limit` 0.15 for every 5-minute point from 13:55 to 14:25 UTC on 25 Dec (instances `l7dzw`
+  and `4wdtp`). The 0.1 figures in the source table and the step 8a estimates were the page's, not
+  the instance's. The live scorer logs its thread's CPU time next to wall time for the model and
+  the write, so throttling under that quota can be shown rather than assumed.
 
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 

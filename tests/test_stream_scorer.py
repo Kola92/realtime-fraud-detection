@@ -279,3 +279,36 @@ def test_the_scorer_logs_where_the_step_time_went(env, monkeypatch, caplog):
     assert lines[0].startswith("scoring time over 3 events, p50/p95 ms: redis reads ")
     for part in ("features and rules ", "model ", "write "):
         assert part in lines[0]
+    _, cpu = lines[0].split("; ")
+    assert cpu.startswith("scorer thread cpu p50/p95 ms: model ")
+    assert ", write " in cpu
+
+
+def test_the_cpu_columns_leave_out_time_the_thread_spent_waiting(env, monkeypatch, caplog):
+    """A model step that waits 40 ms (as under a CPU quota) shows 40 ms of wall time and little
+    of the scorer thread's CPU (Chat 2's throttling check, 8c-4)."""
+    client, names, _, scorer = env
+
+    class Waiting:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def score(self, vector):
+            time.sleep(0.04)
+            return self._inner.score(vector)
+
+    monkeypatch.setattr(scorer, "_model", Waiting(scorer._model))
+    monkeypatch.setattr(consumer_module, "TIMING_EVERY", 3)
+    caplog.set_level("INFO", logger="fraudsvc.scorer.consumer")
+    publish(client, names, *(make_event(minutes=i, n=i + 1) for i in range(3)))
+    while scorer.poll_once():
+        pass
+    [line] = [r.getMessage() for r in caplog.records if "scoring time over" in r.getMessage()]
+    wall, cpu = line.split("; ")
+    model_wall = float(wall.split("model ")[1].split("/")[0])
+    model_cpu = float(cpu.split("model ")[1].split("/")[0])
+    assert model_wall >= 40.0
+    assert model_cpu < 20.0, line
