@@ -1528,9 +1528,34 @@ From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Setting
   retries for about 3 minutes. The address comes from the repository variable `DEMO_URL`, a
   public address rather than a secret; unset, the job does nothing. No secrets, no checkout, no
   third-party actions, and no token permissions.
-- **`FRAUDSVC_API_URL` on Vercel is set for Production only** (step 8c-4, Chat 2's 8c-3 review).
-  Previews keep the localhost default of D20, so a preview build never sends visitors' browsers to
-  the live demo and the API's allowed-origins list stays the one production origin.
+
+### ADR-015 Amendment 3: the live deploy (step 8c-4, 25 Dec 2026)
+
+Moved here from Amendment 2, which covers the deploy files only (Chat 2's 8c-4 reviews asked
+whether the two were one amendment). What was created on the deploy day, and the settings that
+live outside the repo:
+- **Redis Cloud Free:** database `fraudsvc-demo`, AWS `eu-central-1` (Frankfurt, the Render
+  region), 30 MB, 100 ops/sec, 30 connections, $0, no card. Eviction set to `noeviction` (the
+  default was `volatile-lru`, which drops keys that have a TTL, and the truth and dedup keys do),
+  so a full database refuses writes rather than losing state quietly. Version 8.8, the newest
+  offered; CI tests against Redis 7.0.15, and every command the code uses exists in both. TLS is
+  off: the URL is `redis://`, so the password and data cross between Render and AWS in
+  Frankfurt unencrypted. Turning TLS on needs redis-py to trust Redis Cloud's own CA certificate
+  first, so it waits for its own commit. Kola typed the URL into Render's form only.
+- **Render:** Blueprint `fraudsvc`, service `fraudsvc-api`, free, Frankfurt,
+  `https://fraudsvc-api.onrender.com`. First deploy of `8e3011e`: 2 min 52 s from start to live,
+  model training and `check_model.py` included. Seeding took 52.3 s (300 accounts, 9,833 warm-up
+  events, 2,580 commands). The logs name the database host and port, never the password.
+- **`FRAUDSVC_API_URL` on Vercel is set for Production only** (Chat 2's 8c-3 review). Previews keep
+  the localhost default of ADR-017 D20, so a preview never sends visitors' browsers to the live
+  demo, and the API's allowed origins stay the one production origin.
+- **A redeploy to pick up an environment variable skips itself:** ADR-017 D8's ignored build step
+  sees no change under `web/` and cancels it. The fix used on the deploy day: clear the ignored
+  build step, redeploy, then set it back to the same command.
+- **Render redeployed once by itself** when that Vercel production deploy finished (trigger
+  `new_commit`, same commit), probably because Vercel's GitHub check made `checksPass` fire again.
+  It costs one restart and one seeding (about a minute, 2,580 commands). To be watched on the next
+  commit before anything is changed.
 
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
@@ -1899,6 +1924,13 @@ from spending the day's caps, and which headers protect a page that shows text f
   `x-forwarded-host`, gets 400. The team-scoped alias
   `fraudsvc-dashboard-adekola-olawales-projects.vercel.app` is not among them and answers 400; it
   can be added through `NG_ALLOWED_HOSTS` if it's ever needed.
+- **D22. The summary tiles refresh every 15 s while live** (step 8c-4, found on the live deploy).
+  The tiles came from the one stats fetch of the server render. After the demo server sleeps, its
+  reader starts with an empty window, so the first visitor saw "Events scored 0 · +43 since you
+  arrived" while events streamed in. The browser now asks for `/api/v1/stats` every 15 s while the
+  feed is live (the server's window is in memory, so this costs no Redis commands), and only an
+  answer that loaded replaces the tiles. No refresh on the server, on the sample page or with no
+  API.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else

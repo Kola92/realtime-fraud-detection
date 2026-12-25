@@ -173,6 +173,52 @@ describe('Dashboard', () => {
     expect(text(el.querySelector('caption'))).toContain('281325 events');
   });
 
+  describe('stats refresh while live (8c-4)', () => {
+    const EMPTY: Stats = { ...STATS, window_events: 0, flagged: 0, flag_rate: 0 };
+    const LATER: Stats = { ...STATS, window_events: 44, flagged: 1, flag_rate: 1 / 44 };
+    const refresher = (t: ReturnType<typeof setup>) => {
+      const calls = t.clock.setInterval.mock.calls as unknown as [() => void, number][];
+      return calls.find((c) => c[1] === 15_000)?.[0];
+    };
+
+    it('asks for the stats every 15 s while live and shows the newer counts', async () => {
+      const t = setup({ stats: { kind: 'ok', value: EMPTY } });
+      await render(t);
+      expect(text(t.el.querySelector('.tile'))).toContain('0');
+      t.api.stats.mockReturnValue(of({ kind: 'ok' as const, value: LATER }));
+      refresher(t)!();
+      await t.fixture.whenStable();
+      const tiles = [...t.el.querySelectorAll('.tile .value')].map(text);
+      expect(tiles.slice(0, 3)).toEqual(['44', '1', '2.27%']);
+    });
+
+    it('does not ask while the feed is not live', async () => {
+      const t = setup({ status: 'paused' });
+      await render(t);
+      const before = t.api.stats.mock.calls.length;
+      refresher(t)!();
+      expect(t.api.stats.mock.calls.length).toBe(before);
+    });
+
+    it('keeps the last counts when a refresh fails', async () => {
+      const t = setup();
+      await render(t);
+      t.api.stats.mockReturnValue(of({ kind: 'failed' as const, status: 503 }));
+      refresher(t)!();
+      await t.fixture.whenStable();
+      expect(text(t.el.querySelector('.tile .value'))).toBe('480');
+    });
+
+    it('starts no refresh with no API, on the sample page or on the server', async () => {
+      for (const opts of [{ noApi: true }, { sample: true }, { platform: 'server' }]) {
+        TestBed.resetTestingModule();
+        const t = setup(opts);
+        await render(t);
+        expect(refresher(t), JSON.stringify(opts)).toBeUndefined();
+      }
+    });
+  });
+
   it('uses the stats for the simulated clock until events arrive', async () => {
     const el = await render(setup());
     expect(text(el.querySelector('.clock'))).toContain('2026-01-15 11:59 UTC');

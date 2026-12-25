@@ -17,8 +17,8 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ApiClient } from '../services/api-client';
 import { ApiConfig } from '../services/api-config';
 import { FeedAnnouncer } from '../services/announcer';
-import { FeedStatus, LiveFeed } from '../services/live-feed';
-import { Alerts, FeedEvent, SlimEvent } from '../services/models';
+import { FEED_CLOCK, FeedStatus, LiveFeed } from '../services/live-feed';
+import { Alerts, FeedEvent, SlimEvent, Stats } from '../services/models';
 import { Result } from '../services/results';
 import {
   category,
@@ -36,6 +36,9 @@ import { ScoreChart } from './score-chart';
 import { DEGRADED_CACHE_CONTROL } from '../cache-policy';
 
 const ALERTS_SHOWN = 50;
+/** How often the browser asks for fresh stats while live (8c-4); the server's copy is in memory,
+ * so this costs no Redis commands. */
+const STATS_REFRESH_MS = 15_000;
 
 /** True on the sample-data view, which plays recorded events (step 8b-5). */
 export const SAMPLE_MODE = new InjectionToken<boolean>('SAMPLE_MODE', {
@@ -79,6 +82,11 @@ export class Dashboard {
 
   // Rendered on the server and handed to the browser (decision A).
   readonly stats = toSignal(this.api.stats(), { initialValue: null });
+  /** The newest stats fetched in the browser while live (8c-4): the server render's copy alone
+   * goes stale, and after the demo server sleeps it starts with an empty window, so a visitor
+   * would see 0 events scored while events stream in. A failed refresh keeps the last value. */
+  private readonly freshStats = signal<Stats | null>(null);
+  private readonly clock = inject(FEED_CLOCK);
   readonly model = toSignal(this.api.model(), { initialValue: null });
   // Browser only (decision A): the server never asks for alerts.
   private readonly restAlerts = signal<Result<Alerts> | null>(null);
@@ -124,7 +132,7 @@ export class Dashboard {
     return rows.find((r) => r.signal === 'combined')?.alert_rate ?? null;
   });
 
-  readonly statsValue = computed(() => ok(this.stats()));
+  readonly statsValue = computed(() => this.freshStats() ?? ok(this.stats()));
   readonly modelValue = computed(() => ok(this.model()));
   readonly threshold = computed(() => this.modelValue()?.threshold ?? null);
 
@@ -204,15 +212,22 @@ export class Dashboard {
   });
 
   constructor() {
+    let statsTimer: unknown = null;
     afterNextRender(() => {
       this.now.set(new Date());
       this.loadAlerts();
       this.feed.connect();
       this.announcer.start(this.feed.events, () => this.feed.status() === 'live');
+      if (this.browser && !this.sample && !this.noApi) {
+        statsTimer = this.clock.setInterval(() => this.refreshStats(), STATS_REFRESH_MS);
+      }
     });
     inject(DestroyRef).onDestroy(() => {
       this.feed.disconnect();
       this.announcer.stop();
+      if (statsTimer !== null) {
+        this.clock.clearInterval(statsTimer);
+      }
     });
     // Count what arrives: new events sit at the front of the feed, before the last top one.
     // The first events the feed shows (the server's snapshot) happened before the visitor came,
@@ -262,6 +277,19 @@ export class Dashboard {
     if (this.restAlerts()?.kind !== 'ok') {
       this.loadAlerts();
     }
+  }
+
+  /** Asks for the stats again while the feed is live; a paused tab or a sleeping server is left
+   * alone, and only an answer that loaded replaces what the tiles show. */
+  private refreshStats(): void {
+    if (this.feed.status() !== 'live') {
+      return;
+    }
+    this.api.stats().subscribe((result) => {
+      if (result.kind === 'ok') {
+        this.freshStats.set(result.value);
+      }
+    });
   }
 
   private loadAlerts(): void {
