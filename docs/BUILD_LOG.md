@@ -1525,3 +1525,13 @@ Tests: Python, one extended (the restart's log line).
   `suite-complete` checks that both pass the same number of tests. 7.0.15 stays while the sandbox
   runs it; dropping it later is a decision of its own. A separate job rather than a matrix,
   because matrix legs share one output and the counts have to be compared.
+
+## Entry 48: the scorer says where its time goes (step 8c-4)
+
+- For the live measurements (Chat 2's 8c-4 review, section 3): every 100 scored events the
+  scorer logs one line, "scoring time over 100 events, p50/p95 ms: redis reads …, features and
+  rules …, model …, write …". Each event's `score_latency_ms` already holds the total of the
+  first three; the write was outside it. The event schema is unchanged.
+
+Tests: Python 3 new (two for the line's arithmetic, no Redis; one that the scorer logs it once
+per 100 events, Redis). Mutant (`>` for `>=`) fails the Redis one.

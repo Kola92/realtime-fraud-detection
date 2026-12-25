@@ -264,3 +264,18 @@ def test_step_outcomes(env):
     ]
     assert scorer.step(first_id, first) is Outcome.SCORED
     assert scorer.step(second_id, second) is Outcome.DUPLICATE
+
+
+def test_the_scorer_logs_where_the_step_time_went(env, monkeypatch, caplog):
+    """8c-4 measurements: every TIMING_EVERY scored events, one line with p50/p95 per part."""
+    client, names, _, scorer = env
+    monkeypatch.setattr(consumer_module, "TIMING_EVERY", 3)
+    caplog.set_level("INFO", logger="fraudsvc.scorer.consumer")
+    publish(client, names, *(make_event(minutes=i, n=i + 1) for i in range(4)))
+    while scorer.poll_once():
+        pass
+    lines = [r.getMessage() for r in caplog.records if "scoring time over" in r.getMessage()]
+    assert len(lines) == 1, "one line after 3 events, none yet for the 4th"
+    assert lines[0].startswith("scoring time over 3 events, p50/p95 ms: redis reads ")
+    for part in ("features and rules ", "model ", "write "):
+        assert part in lines[0]

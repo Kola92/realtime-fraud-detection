@@ -65,6 +65,27 @@ CLAIM_MIN_IDLE_MS = 60_000
 
 log = logging.getLogger(__name__)
 
+# Every TIMING_EVERY scored events the scorer logs where the step's time went (8c-4
+# measurements): Redis reads, features and rules, the model, and the write. The total is already
+# in each event's score_latency_ms; this splits it without changing the event's schema.
+TIMING_EVERY = 100
+TIMING_PARTS = ("redis reads", "features and rules", "model", "write")
+
+
+def timing_line(samples: list[tuple[float, float, float, float]]) -> str:
+    """One log line of p50 and p95 per part, in milliseconds, over the given steps."""
+
+    def quantile(values: list[float], q: float) -> float:
+        ordered = sorted(values)
+        return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
+
+    parts = []
+    for i, name in enumerate(TIMING_PARTS):
+        column = [sample[i] for sample in samples]
+        parts.append(f"{name} {quantile(column, 0.5):.1f}/{quantile(column, 0.95):.1f}")
+    return f"scoring time over {len(samples)} events, p50/p95 ms: " + ", ".join(parts)
+
+
 # Errors that mean "this scorer must stop", not "this message is bad". Never counted, never
 # dead-lettered; the message stays pending for the next scorer.
 STOP_ERRORS = (LeaseLostError, ConcurrentUpdateError, redis.ConnectionError, redis.TimeoutError)
@@ -120,6 +141,7 @@ class Scorer:
         self._claimed_at = 0.0
         self._replay_own = True
         self.trimmed_claims = 0  # pending entries XAUTOCLAIM found already deleted by MAXLEN
+        self._timings: list[tuple[float, float, float, float]] = []
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -280,10 +302,13 @@ class Scorer:
 
             profile = self._store.get_profile(account)
             state = self._store.load(account)
+            read_done = time.perf_counter()
             require_in_order(event, state)  # before the features, as on the in-memory path
             vector = compute_features(event, profile, state)
             verdict = evaluate_rules(event, profile, vector)
+            rules_done = time.perf_counter()
             score = self._model.score(vector)
+            model_done = time.perf_counter()
             reasons = []
             if verdict.flagged:
                 reasons.append(FlagReason.RULE)
@@ -324,8 +349,23 @@ class Scorer:
             pipe.xadd(names.scored, out, maxlen=MAXLEN_SCORED, approximate=True)
             pipe.set(dedupe_key, "1", ex=self._config.dedupe_ttl_s)
             pipe.xack(names.raw, GROUP, entry_id)
+            write_started = time.perf_counter()
             self._execute(pipe, account)
+            self._record_timing(
+                (
+                    (read_done - started) * 1000,
+                    (rules_done - read_done) * 1000,
+                    (model_done - rules_done) * 1000,
+                    (time.perf_counter() - write_started) * 1000,
+                )
+            )
             return Outcome.SCORED
+
+    def _record_timing(self, sample: tuple[float, float, float, float]) -> None:
+        self._timings.append(sample)
+        if len(self._timings) >= TIMING_EVERY:
+            log.info("%s", timing_line(self._timings))
+            self._timings.clear()
 
     def _execute(self, pipe: redis.client.Pipeline, account: str) -> None:
         try:
