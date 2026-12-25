@@ -1475,3 +1475,16 @@ the service's remote-Redis switch not opening the test suite to a remote databas
 
 Tests: Python, none new (two existing tests now use random passwords; mutants still fail them).
 Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
+
+## Entry 44: the suite runs on Windows in CI (step 8c-4)
+
+- New `test-windows` job (Chat 2's 8c-4 review, section 2): Windows Server 2025, Python 3.13,
+  `pytest -m "not redis"` with slow tests on, the same timer and limits. `suite-complete` checks
+  it passed as many tests as `test-core`. Kola's laptop run still gates the merge.
+- Its first run passed 284, like `test-core`, but took 101 s, over the 90 s refactor trigger. The
+  demo case of the password test took 66 s: Windows retries a refused connection for about 2 s,
+  and redis-py retries inside its own retries, so the demo needed about a minute to give up. The
+  test now points both processes at a local port that accepts and resets each connection, which
+  fails fast on every system, and checks that redis-py's error names that port. Linux: 4.6 s for
+  the file, down from about 5. The same delay likely cut the demo's last traceback line on the
+  laptop, since the test stops the process at 60 s.

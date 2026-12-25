@@ -6,8 +6,10 @@ carries the database password. Unmarked: needs no Redis, runs on the laptop and 
 
 import os
 import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -26,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Made fresh on every run, so no password-like literal sits in the repo for secret scanners to
 # flag (GitGuardian flagged the earlier fixed string in 0f94b63; it was never a real credential).
 PASSWORD = f"test-only-{uuid.uuid4().hex}"
-# A refused port on this machine: every connection fails fast, through redis-py's error path.
+# For the Settings test only: no connection is made.
 URL = f"redis://default:{PASSWORD}@127.0.0.1:1/0"
 
 
@@ -34,6 +36,38 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+@pytest.fixture
+def resetting_port():
+    """A port on this machine that accepts each connection and resets it at once, so every
+    Redis command fails fast through redis-py's error path on every system. A refused port
+    (the first version) is fast on Linux, but Windows retries a refused connect for about 2 s,
+    and redis-py's nested retries made the demo take about 60 s to give up there."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    server.settimeout(0.2)
+    stop = threading.Event()
+
+    def serve():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            # Linger 0: close sends a reset, the same on Linux and Windows.
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    yield server.getsockname()[1]
+    stop.set()
+    thread.join(timeout=5)
+    server.close()
 
 
 def test_settings_repr_leaves_the_url_out():
@@ -44,7 +78,7 @@ def test_settings_repr_leaves_the_url_out():
 
 
 @pytest.mark.parametrize("module", ["fraudsvc.demo", "fraudsvc.api"])
-def test_no_process_prints_the_password(tmp_path, module):
+def test_no_process_prints_the_password(tmp_path, module, resetting_port):
     """Starts the entry point against a Redis it can't reach, reads /health, /ready and
     /api/v1/stats while it answers, and checks the password is in none of them, nor in the
     process's own output, start-up and connection errors included. The demo exits at start
@@ -69,7 +103,7 @@ def test_no_process_prints_the_password(tmp_path, module):
     port = free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FRAUDSVC_", "REDIS_URL"))}
     env.update(
-        REDIS_URL=URL,
+        REDIS_URL=f"redis://default:{PASSWORD}@127.0.0.1:{resetting_port}/0",
         PORT=str(port),
         FRAUDSVC_MODEL_DIR=str(model_dir),
         FRAUDSVC_ACCOUNTS="4",
@@ -105,10 +139,8 @@ def test_no_process_prints_the_password(tmp_path, module):
     everything = output + "\n".join(bodies)
     if module == "fraudsvc.api":
         assert len(bodies) >= 3, f"the API never answered over HTTP:\n{output}"
-    # The connection-error path ran. The wording is the OS's own: Linux says "Error 111", Windows
-    # "Error 22" or WinError 10061, and the demo's last traceback line can be missing on Windows.
-    # So look for what every platform prints: the refused address, or the refusal's type.
-    assert "connecting to 127.0.0.1:1" in everything or "ConnectionRefusedError" in everything, (
-        output
-    )
+    # The connection-error path ran: redis-py names the address in its error ("Error while
+    # reading from 127.0.0.1:<port>"). The OS's own wording differs (mistakes row 28), so it
+    # isn't checked.
+    assert f"127.0.0.1:{resetting_port}" in everything, output
     assert PASSWORD not in everything
