@@ -5,6 +5,7 @@ slow-test rule. None of these needs a Redis server, so they run on every machine
 included.
 """
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -49,7 +50,9 @@ def test_slow_skips_for_another_reason():
     pytest.skip("skipped by the test itself")
 """
 
-REMOTE_URL = "redis://default:s3cret-pw@db.example.com:6379/0"
+# Built at run time, so no password-like literal sits in the repo for secret scanners to flag.
+FAKE_PASSWORD = f"test-only-{uuid.uuid4().hex}"
+REMOTE_URL = f"redis://default:{FAKE_PASSWORD}@db.example.com:6379/0"
 
 
 @pytest.fixture
@@ -94,7 +97,7 @@ def test_remote_url_stops_the_session_before_any_test_runs(inner, monkeypatch):
     result = inner.runpytest()
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*REDIS_URL points at host 'db.example.com', not this machine*"])
-    assert "s3cret-pw" not in result.stdout.str() + result.stderr.str()
+    assert FAKE_PASSWORD not in result.stdout.str() + result.stderr.str()
     assert "test_plain" not in result.stdout.str()
 
 

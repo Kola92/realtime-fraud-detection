@@ -6,6 +6,7 @@ Unmarked: none of these connect to Redis, so they run on the laptop too.
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -79,7 +80,9 @@ def test_missing_redis_url_is_refused():
 
 
 def test_a_remote_redis_needs_the_explicit_switch():
-    remote = {"REDIS_URL": "redis://default:pw@redis-1.example.com:16379/0"}
+    remote = {
+        "REDIS_URL": f"redis://default:test-only-{uuid.uuid4().hex}@redis-1.example.com:16379/0"
+    }
     with pytest.raises(SettingsError, match="FRAUDSVC_ALLOW_REMOTE_REDIS=1"):
         Settings.from_env(remote)
     assert Settings.from_env({**remote, "FRAUDSVC_ALLOW_REMOTE_REDIS": "1"}).redis_url

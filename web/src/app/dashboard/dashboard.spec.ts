@@ -392,8 +392,17 @@ describe('Dashboard', () => {
       expect(el.querySelector('.notice button')).toBeNull();
       expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/sample');
       expect(text(el.querySelector('.status'))).toBe('Offline');
+      // Nothing is coming, so the tiles show a dash, not the loading dots.
+      const values = [...el.querySelectorAll('.tile .value')].map(text);
+      expect(values).toEqual(['—', '—', '—', '—']);
     },
   );
+
+  it('keeps the loading dots in the tiles while the demo server wakes', async () => {
+    const el = await render(setup({ status: 'waking', stats: { kind: 'waking' } }));
+    const values = [...el.querySelectorAll('.tile .value')].map(text);
+    expect(values).toEqual(['…', '…', '…', '…']);
+  });
 
   it('keeps the sample label on /sample even with no API', async () => {
     const el = await render(setup({ noApi: true, sample: true }));
