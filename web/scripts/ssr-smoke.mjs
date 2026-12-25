@@ -3,6 +3,7 @@
 // Run after `npm run build`: node scripts/ssr-smoke.mjs
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import vm from 'node:vm';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -119,6 +120,22 @@ try {
     res.status === 200 && html.includes('ng-server-context="ssr"'),
   );
   check('healthy: the stats are in the HTML', html.includes('>480<') && html.includes('200 trees'));
+  // Theme flash (8c-4, Kola on the live site): critical-CSS inlining kept only rules matching the
+  // server's DOM, which has no data-theme, and loaded the full sheet after first paint, so a saved
+  // dark choice painted light first. The global sheet must block rendering, and carry the dark rules.
+  const sheets = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*>/g)].map(([tag]) => tag);
+  const sheet = sheets.find((tag) => /href="styles-[^"]+\.css"/.test(tag)) ?? '';
+  const sheetFile = sheet.match(/href="([^"]+)"/)?.[1] ?? '';
+  const sheetCss = sheetFile ? readFileSync(`dist/web/browser/${sheetFile}`, 'utf8') : '';
+  check(
+    'theme: the global stylesheet loads before first paint, not deferred',
+    sheet !== '' && !/media="print"|data-beasties/.test(sheet),
+    sheet,
+  );
+  check(
+    'theme: that stylesheet holds the dark theme and the system-dark fallback',
+    /\[data-theme=("|')?dark/.test(sheetCss) && sheetCss.includes('prefers-color-scheme:dark'),
+  );
   check(
     'healthy: normal cache',
     res.headers.get('cache-control') === NORMAL,
