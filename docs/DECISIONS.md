@@ -1528,6 +1528,9 @@ From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Setting
   retries for about 3 minutes. The address comes from the repository variable `DEMO_URL`, a
   public address rather than a secret; unset, the job does nothing. No secrets, no checkout, no
   third-party actions, and no token permissions.
+- **`FRAUDSVC_API_URL` on Vercel is set for Production only** (step 8c-4, Chat 2's 8c-3 review).
+  Previews keep the localhost default of D20, so a preview build never sends visitors' browsers to
+  the live demo and the API's allowed-origins list stays the one production origin.
 
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
@@ -1887,7 +1890,8 @@ from spending the day's caps, and which headers protect a page that shows text f
   makes no fetch, TransferState hands the browser an empty address, `ApiClient` answers without a
   request, `LiveFeed` sets `no-api` and never opens a socket or retries, the CSP's `connect-src`
   is `'self'` only, and the page says "This page can't connect to the demo server right now."
-  with the sample-data link, the status light "Offline" and no Try again button.
+  with the sample-data link, the status light "Offline" and no Try again button. The four tiles
+  show a dash, not the loading dots, since nothing is coming (Chat 2's phone check, 25 Dec).
 - **D21. Allowed hosts are this deployment's names** (step 8c-1). Angular's `allowedHosts` takes
   only a leading `*.`, so the build listed all of `*.vercel.app`. The build list is now `localhost`
   only, and the server adds `VERCEL_URL`, `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`

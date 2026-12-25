@@ -1458,3 +1458,16 @@ first (ADR-015 Amendment 2):
 Tests: Python 6 new (two lock checks, the `repr`, the password check on two entry points, and
 the service's remote-Redis switch not opening the test suite to a remote database).
 
+## Entry 43: deploy prep, first commit (step 8c-4)
+
+- **Secret-scanner alert, 24 Dec.** GitGuardian flagged a "Generic Password" in
+  `tests/test_secrets.py` at 0f94b63; it was a made-up test value against a refused local port,
+  not a credential, so nothing needed rotating, and 6ebaec8 makes it a random value per run.
+- The two older test URLs with fake passwords (`test_redis_rule.py`, `test_settings.py`) now
+  build theirs the same way. A one-time scan of every blob in the history with detect-secrets
+  1.5.0 found only those three test placeholders, hex hashes and npm integrity hashes.
+- With no API configured, the dashboard's tiles show a dash instead of the loading dots.
+- ADR-015 Amendment 2 records that `FRAUDSVC_API_URL` is set on Vercel for Production only.
+
+Tests: Python, none new (two existing tests now use random passwords; mutants still fail them).
+Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
