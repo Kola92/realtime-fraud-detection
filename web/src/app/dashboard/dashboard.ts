@@ -10,6 +10,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
@@ -39,6 +40,9 @@ const ALERTS_SHOWN = 50;
 /** How often the browser asks for fresh stats while live (8c-4); the server's copy is in memory,
  * so this costs no Redis commands. */
 const STATS_REFRESH_MS = 15_000;
+/** Feed states in which a page with no stats yet stops asking: nobody is looking, or the day's
+ * caps are spent. */
+const NO_STATS_RETRY: ReadonlySet<FeedStatus> = new Set(['paused', 'limit', 'idle', 'no-api']);
 
 /** True on the sample-data view, which plays recorded events (step 8b-5). */
 export const SAMPLE_MODE = new InjectionToken<boolean>('SAMPLE_MODE', {
@@ -86,6 +90,8 @@ export class Dashboard {
    * goes stale, and after the demo server sleeps it starts with an empty window, so a visitor
    * would see 0 events scored while events stream in. A failed refresh keeps the last value. */
   private readonly freshStats = signal<Stats | null>(null);
+  /** The newest answer to a browser refresh, loaded or not; null until the first refresh. */
+  private readonly lastRefresh = signal<Result<Stats> | null>(null);
   private readonly clock = inject(FEED_CLOCK);
   readonly model = toSignal(this.api.model(), { initialValue: null });
   // Browser only (decision A): the server never asks for alerts.
@@ -133,6 +139,16 @@ export class Dashboard {
   });
 
   readonly statsValue = computed(() => this.freshStats() ?? ok(this.stats()));
+  /** What an empty stats tile shows (8c-4 gate): a dash when the newest stats call failed or was
+   * refused, so the page never sits on "…" after an error; the dots while an answer may still
+   * come (none yet, or the server is waking). The page keeps retrying either way. */
+  readonly statsEmpty = computed(() => {
+    if (this.noApi) {
+      return '—';
+    }
+    const last = this.lastRefresh() ?? this.stats();
+    return last?.kind === 'failed' || last?.kind === 'paused' ? '—' : '…';
+  });
   readonly modelValue = computed(() => ok(this.model()));
   readonly threshold = computed(() => this.modelValue()?.threshold ?? null);
 
@@ -261,6 +277,18 @@ export class Dashboard {
         setHeader(responseInit, 'Cache-Control', DEGRADED_CACHE_CONTROL);
       }
     });
+    // The moment the feed turns live with no stats loaded (the server render's call failed or
+    // timed out), ask at once rather than at the next 15 s tick (8c-4 gate).
+    let wasLive = false;
+    effect(() => {
+      const live = this.feed.status() === 'live';
+      if (live && !wasLive && this.browser && !this.sample && !this.noApi) {
+        if (untracked(() => this.statsValue()) === null) {
+          untracked(() => this.refreshStats());
+        }
+      }
+      wasLive = live;
+    });
     // A new pass clears the alerts taken from REST; the reader cleared its window too.
     let pass = 1;
     effect(() => {
@@ -279,13 +307,17 @@ export class Dashboard {
     }
   }
 
-  /** Asks for the stats again while the feed is live; a paused tab or a sleeping server is left
-   * alone, and only an answer that loaded replaces what the tiles show. */
+  /** Asks for the stats again while the feed is live, and also while nothing has loaded yet
+   * (8c-4 gate), except from a paused tab or after the day's limit. Only an answer that loaded
+   * replaces what the tiles show. */
   private refreshStats(): void {
-    if (this.feed.status() !== 'live') {
+    const status = this.feed.status();
+    const loaded = this.statsValue() !== null;
+    if (status !== 'live' && (loaded || NO_STATS_RETRY.has(status))) {
       return;
     }
     this.api.stats().subscribe((result) => {
+      this.lastRefresh.set(result);
       if (result.kind === 'ok') {
         this.freshStats.set(result.value);
       }

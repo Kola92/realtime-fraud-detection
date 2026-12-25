@@ -274,6 +274,20 @@ describe('LiveFeed', () => {
     expect(socket.closed).toBe(true);
   });
 
+  it('closes a still-connecting socket only once it opens, and handles nothing before', () => {
+    const { feed, clock, last } = setup();
+    feed.connect();
+    const socket = last();
+    feed.disconnect();
+    expect(socket.closed).toBe(false);
+    socket.receive({ type: 'snapshot', pass: 1, events: [feedEvent(1)] });
+    expect(feed.events()).toEqual([]);
+    socket.openNow();
+    expect(socket.closed).toBe(true);
+    clock.advance(HEARTBEAT_MS * 2);
+    expect(socket.sent).toEqual([]);
+  });
+
   describe('a hidden tab (8b-2 review, section 3)', () => {
     function live() {
       const t = setup();

@@ -40,7 +40,7 @@
 <section class="tiles" aria-label="Summary">
   <div class="tile">
     <span class="label">Events scored</span>
-    <span class="value">{{ statsValue()?.window_events ?? empty }}</span>
+    <span class="value">{{ statsValue()?.window_events ?? statsEmpty() }}</span>
     <span class="hint">
       @if (arrived().events > 0) {
         <span class="up">+{{ arrived().events }}</span> since you arrived
@@ -51,7 +51,7 @@
   </div>
   <div class="tile alert">
     <span class="label">Flagged</span>
-    <span class="value">{{ statsValue()?.flagged ?? empty }}</span>
+    <span class="value">{{ statsValue()?.flagged ?? statsEmpty() }}</span>
     <span class="hint">
       @if (arrived().flagged > 0) {
         <span class="up">+{{ arrived().flagged }}</span> since you arrived
@@ -62,7 +62,9 @@
   </div>
   <div class="tile">
     <span class="label">Flag rate</span>
-    <span class="value">{{ statsValue() ? percent(statsValue()!.flag_rate, 2) : empty }}</span>
+    <span class="value">{{
+      statsValue() ? percent(statsValue()!.flag_rate, 2) : statsEmpty()
+    }}</span>
     <span class="hint">
       @if (statsValue(); as s) {
         last {{ s.window_events }} events

@@ -1582,3 +1582,18 @@ Docs only; no test change.
 
 Docs only; no test change.
 
+## Entry 53: stats tiles that never sit on "…", and a quiet socket close (step 8c-4)
+
+- Chat 2's gate review found the phone-size dashboard with three stats tiles on "…" while the
+  feed read Live. The code had a real gap: after a failed server-render stats call, the browser
+  only asked again while live, and an error showed the loading dots. Now an error shows "—", the
+  page retries every 15 s while nothing has loaded (not from a paused tab or after the day's
+  limit), and it asks at once when the feed turns live. ADR-017 D24. The exact cause of that one
+  screenshot isn't proven; the Render logs show no visitor request in that window.
+- Leaving the dashboard before its socket connected logged a Chromium warning. The feed now
+  closes a connecting socket once it opens, with nothing handled in between. ADR-017 D25.
+- ADR-015 Amendment 4: the first observed wake from Render's sleep (start command to Uvicorn,
+  40 s).
+
+Tests: web 6 new, 1 changed (a 429 now shows a dash), 114 in all. No Python change.
+

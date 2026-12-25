@@ -106,6 +106,8 @@ export class LiveFeed {
   readonly simulatedTime = computed(() => this._events()[0]?.event.occurred_at ?? null);
 
   private socket: SocketLike | null = null;
+  /** Whether the current socket has opened (a still-connecting one is closed on open). */
+  private socketOpen = false;
   private attempt = 0;
   private failingSince: number | null = null;
   private retryTimer: unknown = null;
@@ -130,9 +132,11 @@ export class LiveFeed {
     }
     const socket = this.open(this.url);
     this.socket = socket;
+    this.socketOpen = false;
     let opened = false;
     socket.onopen = () => {
       opened = true;
+      this.socketOpen = true;
       this.heartbeat = this.clock.setInterval(() => socket.send('{"type":"hb"}'), HEARTBEAT_MS);
     };
     socket.onmessage = (ev) => this.onMessage(ev.data);
@@ -158,8 +162,26 @@ export class LiveFeed {
     this.clearHiddenTimer();
     this.stopWatching?.();
     this.stopWatching = null;
-    this.socket?.close();
+    this.closeSocket();
+  }
+
+  /** Closes the socket. One still connecting is left to open and closed then, with nothing
+   * handled in between: closing it earlier makes Chromium warn "WebSocket is closed before the
+   * connection is established", as when a visitor leaves the dashboard at once (8c-4 gate). */
+  private closeSocket(code?: number): void {
+    const socket = this.socket;
     this.socket = null;
+    if (socket === null) {
+      return;
+    }
+    if (this.socketOpen) {
+      socket.close(code);
+      return;
+    }
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    socket.onopen = () => socket.close(code);
   }
 
   private watchVisibility(): void {
@@ -196,8 +218,7 @@ export class LiveFeed {
     this.stopped = true;
     this.clearTimers();
     this._status.set('paused');
-    this.socket?.close(1000);
-    this.socket = null;
+    this.closeSocket(1000);
   }
 
   private clearHiddenTimer(): void {

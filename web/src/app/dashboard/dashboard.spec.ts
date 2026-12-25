@@ -209,6 +209,56 @@ describe('Dashboard', () => {
       expect(text(t.el.querySelector('.tile .value'))).toBe('480');
     });
 
+    it('shows a dash after a failed stats call, and fills in when a retry loads', async () => {
+      const t = setup({ stats: { kind: 'failed', status: 503 }, status: 'connecting' });
+      await render(t);
+      const values = () => [...t.el.querySelectorAll('.tile .value')].map(text).slice(0, 3);
+      expect(values()).toEqual(['—', '—', '—']);
+      t.api.stats.mockReturnValue(of({ kind: 'ok' as const, value: LATER }));
+      refresher(t)!();
+      await t.fixture.whenStable();
+      expect(values()).toEqual(['44', '1', '2.27%']);
+    });
+
+    it('keeps asking while nothing has loaded, before the feed is live', async () => {
+      const t = setup({ stats: { kind: 'waking' }, status: 'waking' });
+      await render(t);
+      const before = t.api.stats.mock.calls.length;
+      refresher(t)!();
+      expect(t.api.stats.mock.calls.length).toBe(before + 1);
+    });
+
+    it('turns the dots into a dash when a retry fails, and stops from a paused tab', async () => {
+      const t = setup({ stats: { kind: 'waking' }, status: 'waking' });
+      await render(t);
+      t.api.stats.mockReturnValue(of({ kind: 'failed' as const, status: 502 }));
+      refresher(t)!();
+      await t.fixture.whenStable();
+      expect(text(t.el.querySelector('.tile .value'))).toBe('—');
+      t.feed.status.set('paused');
+      const before = t.api.stats.mock.calls.length;
+      refresher(t)!();
+      expect(t.api.stats.mock.calls.length).toBe(before);
+    });
+
+    it('asks at once when the feed turns live with no stats loaded', async () => {
+      const t = setup({ stats: { kind: 'waking' }, status: 'connecting' });
+      await render(t);
+      t.api.stats.mockReturnValue(of({ kind: 'ok' as const, value: LATER }));
+      t.feed.status.set('live');
+      await t.fixture.whenStable();
+      expect(text(t.el.querySelector('.tile .value'))).toBe('44');
+    });
+
+    it('does not ask again on going live when the stats already loaded', async () => {
+      const t = setup({ status: 'connecting' });
+      await render(t);
+      const before = t.api.stats.mock.calls.length;
+      t.feed.status.set('live');
+      await t.fixture.whenStable();
+      expect(t.api.stats.mock.calls.length).toBe(before);
+    });
+
     it('starts no refresh with no API, on the sample page or on the server', async () => {
       for (const opts of [{ noApi: true }, { sample: true }, { platform: 'server' }]) {
         TestBed.resetTestingModule();
@@ -285,7 +335,8 @@ describe('Dashboard', () => {
   it('says live data is paused when REST answers 429, and still renders the page', async () => {
     const el = await render(setup({ stats: { kind: 'paused' }, status: 'connecting' }));
     expect(text(el.querySelector('.notice'))).toContain('Live data is paused until 00:00 UTC');
-    expect(text(el.querySelectorAll('.tile')[0])).toContain('…');
+    // A refused stats call shows a dash, not the loading dots (8c-4 gate).
+    expect(text(el.querySelectorAll('.tile')[0])).toContain('—');
     expect(el.querySelector('[aria-labelledby="model-h"] p')).not.toBeNull();
   });
 
