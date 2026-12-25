@@ -1554,8 +1554,12 @@ live outside the repo:
   build step, redeploy, then set it back to the same command.
 - **Render redeployed once by itself** when that Vercel production deploy finished (trigger
   `new_commit`, same commit), probably because Vercel's GitHub check made `checksPass` fire again.
-  It cost one restart and no seeding (Correction below). To be watched on the next commit before
-  anything is changed.
+  It cost one restart and no seeding (Correction below). Watched on the next commit, `f68e8f1`:
+  Vercel's status landed at 13:00:47 UTC, CI finished at 13:02:20, and Render deployed once, at
+  13:02:22. The second deploy happens only when a Vercel check lands after Render has deployed the
+  commit, which a normal merge doesn't do (on `8e3011e` it was the manual redeploy above). So
+  `checksPass` stays; if a normal merge ever deploys twice, switch to `commit`. The restart after
+  `f68e8f1` also seeded nothing, and `/ready` reported the scorer ready.
 - **Correction (25 Dec, from Chat 2's review of this amendment):** the first version said TLS
   "waits for its own commit" and that the self-redeploy cost "one seeding". Both were guesses, and
   both were wrong. The free plan has no TLS at all. The logs show one seeding only, at 12:24:42 UTC
