@@ -1319,10 +1319,10 @@ shorter than the duplicate window lets a late duplicate through.
 
 ## ADR-015: Where the demo runs, at $0
 
-**Status:** Proposed, 24 Dec 2026 (Chat 2 review of the draft, same day). The host choices are
-approved; the demo process itself (D1's process rules and D3's timeline) is settled in the
-step 8a commit 4 addendum, and this ADR becomes Accepted with it. Nothing is deployed until step
-8c, and every provider limit below is read again on the deploy day.
+**Status:** Accepted, 25 Dec 2026, after the step 8c-4 screenshot and console check: the demo
+runs live on these hosts at $0, measured in Amendment 4. Proposed 24 Dec 2026 (Chat 2 review of the
+draft, same day); the demo process itself (D1's process rules and D3's timeline) was settled in the
+step 8a commit 4 addendum.
 
 **Problem solved:** ADR-004 left SSR hosting open, and ADR-014 D4 left questions for the deploy
 step. The demo needs a public Angular SSR page, a FastAPI service holding WebSockets open, the
@@ -1574,6 +1574,63 @@ live outside the repo:
   the instance's. The live scorer logs its thread's CPU time next to wall time for the model and
   the write, so throttling under that quota can be shown rather than assumed.
 
+### ADR-015 Amendment 4: measured on the live demo (step 8c-4, 25 Dec 2026)
+
+All times UTC, 25 Dec 2026. "p50/p95" are the scorer's log lines, over 100 scored events each.
+The dashboard's tile is a different measure: median and p99 of `score_latency_ms` (reads, rules
+and model, not the write) over its last 20 to 50 events. Each number names its source; a number
+with no source wasn't measured.
+
+| Measure | Value | Source |
+|---|---|---|
+| Redis read step (decode, WATCH, lease GET, dedupe EXISTS, profile and state reads) | p50 4.4 to 6.4 ms, p95 7.1 to 11.3 ms | scorer log, all 18 windows, 14:12:17 to 15:38:43 |
+| Features and rules | 0.1 / 0.1 ms | all 18 windows |
+| Model, wall time | p50 15.9 to 101.0 ms, p95 54.8 to 110.5 ms | all 18 windows |
+| Model, scorer thread CPU | p50 15.5 to 17.9 ms, p95 21.0 to 22.8 ms | scorer log, the 8 windows since `8bf201b`, 15:13:18 to 15:38:43 |
+| Write (`EXEC` and its round trip), wall time | p50 1.3 to 2.1 ms, p95 3.5 to 84.3 ms | all 18 windows |
+| Write, scorer thread CPU | p50 0.5 ms, p95 0.6 to 0.7 ms | the 8 windows since `8bf201b` |
+| Dashboard tile | median 20.5 to 107.2 ms, p99 108.2 to 198.7 ms | Kola's screenshots 14:20 and 14:58; my browser 15:30 to 15:38 |
+| CPU, whole process | 1-minute peaks 0.0117 to 0.0263 cores while watched, 0.0020 to 0.0031 at rest; 5-minute averages 0.0055 to 0.0205; limit 0.15 | Render metrics, 14:15 to 14:25 and 15:25 to 15:39 |
+| Memory, whole process | 225 to 231 MB steady, 258.6 MB just after a start; limit 512 MB | Render metrics, instances `l7dzw`, `4wdtp`, `fjk9l` |
+| Outbound bandwidth | 1.55 MB (12:00 hour: first deploy and first visits), 0.47 MB (13:00), 0.40 MB (14:00 hour, watched about 14:10 to 14:28) | Render metrics, hourly buckets |
+| Redis operations | about 31 to 33 a second watched, about 1.2 at rest; hour average 6.99, max 33.33 | Redis Cloud graphs, 13:33 to 14:33 (Kola's screenshots) |
+| Redis memory and keys | 4.21 MB of 30 MB; 2.82K keys, from about 2.1K before watching | same graphs |
+| Redis connections | 4 at rest, 5 while watched, of 30 | same graphs |
+| Redis evictions | 0 | same graphs |
+| Redis server-side latency | average 0.06 ms, max 0.18 ms | same graphs |
+| Redis network | in 141 B/s at rest, peaks about 3.8 KB/s; out peaks about 3.2 KB/s | same graphs |
+| Render deploy, start to live | 2 min 30 s to 2 min 52 s over six deploys (`8e3011e`, `f68e8f1`, `5e9cb40`, `5ab0378`, `5bf64fa`, `8bf201b`) | Render deploy records |
+| Start command to Uvicorn up | 40 to 41 s | Render logs, `5ab0378` (14:06:36 to 14:07:17) and `8bf201b` (15:09:22 to 15:10:02) |
+| Restart resumes without seeding | logged 13:47:49 (cursor 130), 14:07:17 (cursor 130), 15:10:04 (cursor 1203); the only seeding was 12:24:42 | Render logs |
+| Wake from Render's sleep | not measured: no wake from sleep was observed on the deploy day | |
+
+**Against the estimates:**
+- Redis operations: 31 to 33 a second watched against 31.24 commands per event at about one event a
+  second (step 8a); about 1.2 at rest against 1.13 to 1.17 (step 8a). Inbound traffic at rest,
+  141 B/s against 129 B/s. Memory 4.21 MB against the 13.05 MiB estimate for 2,000 accounts with
+  full streams (the demo has 300 accounts and its streams weren't full yet). The key count grows
+  while watched, consistent with one dedupe key (1 h TTL) and one truth hash (24 h TTL) per event;
+  not checked key by key.
+- Outbound: 0.40 MB in the 14:00 hour, close to about 650 events at 620 B per WebSocket message.
+
+**Why the model step takes up to 100 ms (measured, with one limit).** The model needs about 16 to
+18 ms of the scorer thread's CPU every time; its wall time swings from about the same (p50 15.9 ms
+at 15:33:43) to about 100 ms (p50 101.0 ms at 15:30:23 and 15:38:43), and p95 is 103 to 110 ms in
+seven of those eight windows. So up to about 90 ms of a step is the thread waiting, not computing,
+which fits CPU quota throttling under the 0.15 limit (Correction 2) with the API and producer sharing the process. The write shows the
+same pattern: 0.5 ms of CPU, p95 wall often 81 to 84 ms. Thread CPU only shows that the scorer
+thread wasn't running; it doesn't name what held it, so "the quota" is the fitting explanation, not
+a separately proven one. Scoring one row is expected to run in the calling thread (default
+`n_jobs`); not separately verified on the live box. Earlier readings (59.8 ms median at 12:35,
+about 95 ms in the 14:12 to 14:17 windows) fit the same pattern; the model code was
+the same for both.
+
+**Decision: the model stays as it is.** Fewer trees would change the threshold and the ADR-013
+results. At the demo's 1 to 1.5 events a second, up to about 100 ms per step is fine: a step's own
+work costs at most about 35 ms (model CPU p95 22.8 ms, plus the read step's wall p95 11.3 ms, the
+rules and the write's CPU), against the 150 ms of CPU a second the quota allows: room for about four
+events a second before other threads take their share (arithmetic from the table, not a load test).
+
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
 **Status:** Accepted, 24 Dec 2026 (Chat 2 review of the step 8a plan). The WebSocket parts land
@@ -1750,9 +1807,9 @@ commands) and the maximum rate (1.84, capped at 1.5) are unchanged. Scoring time
 
 ## ADR-017: The Angular SSR dashboard on Vercel
 
-**Status:** Proposed, 24 Dec 2026, with step 8b-4. It records what steps 8b-1 to 8b-4 decided
-and measured, and becomes Accepted with Chat 2's review of 8b-4. The production URL stays behind
-Vercel's login until step 8c.
+**Status:** Accepted, 25 Dec 2026, after the step 8c-4 screenshot and console check: production
+is public at `fraudsvc-dashboard.vercel.app` and streams the live demo (ADR-015 Amendments 3 and
+4). Proposed 24 Dec 2026 with step 8b-4; D22 and D23 came from the live deploy.
 
 **Problem solved:** ADR-004 picked Angular with SSR and ADR-015 D4 put it on Vercel Hobby. The
 plan left open how the server render talks to a free API that sleeps, how long Vercel's CDN may

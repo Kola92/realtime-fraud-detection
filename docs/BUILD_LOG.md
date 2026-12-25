@@ -1559,3 +1559,14 @@ Tests: one new pure test (wall and CPU columns are separate), one new Redis test
 that waits 40 ms shows 40 ms of wall time and under 20 ms of CPU), two extended. Mutant (CPU
 measured with the wall clock) fails the Redis one.
 
+## Entry 51: the live measurements, and ADR-015 and ADR-017 accepted (step 8c-4)
+
+- ADR-015 Amendment 4 holds the deploy day's measurements, each with its source: the scorer's
+  timing lines, Render's CPU, memory, bandwidth and deploy records, and the Redis Cloud graphs.
+- The live model step: about 16 to 18 ms of the scorer thread's CPU, and up to about 100 ms of wall
+  time. The gap is the thread waiting, which fits throttling under Render's 0.15 CPU limit. The
+  model stays at 200 trees.
+- ADR-015 and ADR-017 move to Accepted after the screenshot and console check on production.
+
+Docs only; no test change.
+
