@@ -1546,3 +1546,16 @@ per 100 events, Redis). Mutant (`>` for `>=`) fails the Redis one.
 Tests: two new SSR smoke checks (the stylesheet isn't deferred; it holds the dark rules). With
 inlining back on, the first fails.
 
+## Entry 50: CPU time next to wall time in the scorer's timing line (step 8c-4)
+
+- The first live lines showed the model step at about 95 ms of wall time, against about 2 to 20 ms
+  in the sandbox, while Render's 5-minute CPU average stayed at 0.014 to 0.02 of a 0.15 limit.
+  Chat 2's hypothesis: CPU quota throttling. To test it, the line now ends with the scorer
+  thread's own CPU time (`time.thread_time`) for the model and the write: "; scorer thread cpu
+  p50/p95 ms: model …, write …". Wall time far above CPU time means the thread was waiting.
+- ADR-015 Amendment 3, Correction 2: the live CPU limit is 0.15 (Render's metrics), not 0.1.
+
+Tests: one new pure test (wall and CPU columns are separate), one new Redis test (a model step
+that waits 40 ms shows 40 ms of wall time and under 20 ms of CPU), two extended. Mutant (CPU
+measured with the wall clock) fails the Redis one.
+

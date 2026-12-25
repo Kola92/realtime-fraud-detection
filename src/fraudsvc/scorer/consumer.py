@@ -68,22 +68,35 @@ log = logging.getLogger(__name__)
 # Every TIMING_EVERY scored events the scorer logs where the step's time went (8c-4
 # measurements): Redis reads, features and rules, the model, and the write. The total is already
 # in each event's score_latency_ms; this splits it without changing the event's schema.
+# The model and the write also get the scorer thread's own CPU time (time.thread_time), so wall
+# time well above CPU time shows the thread waiting, for example on a CPU quota (Chat 2, 8c-4).
 TIMING_EVERY = 100
 TIMING_PARTS = ("redis reads", "features and rules", "model", "write")
+CPU_PARTS = ("model", "write")
+
+# One sample: wall ms per TIMING_PARTS, then thread CPU ms per CPU_PARTS.
+TimingSample = tuple[float, float, float, float, float, float]
 
 
-def timing_line(samples: list[tuple[float, float, float, float]]) -> str:
+def timing_line(samples: list[TimingSample]) -> str:
     """One log line of p50 and p95 per part, in milliseconds, over the given steps."""
 
     def quantile(values: list[float], q: float) -> float:
         ordered = sorted(values)
         return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
 
-    parts = []
-    for i, name in enumerate(TIMING_PARTS):
-        column = [sample[i] for sample in samples]
-        parts.append(f"{name} {quantile(column, 0.5):.1f}/{quantile(column, 0.95):.1f}")
-    return f"scoring time over {len(samples)} events, p50/p95 ms: " + ", ".join(parts)
+    def column(i: int) -> str:
+        values = [sample[i] for sample in samples]
+        return f"{quantile(values, 0.5):.1f}/{quantile(values, 0.95):.1f}"
+
+    wall = [f"{name} {column(i)}" for i, name in enumerate(TIMING_PARTS)]
+    cpu = [f"{name} {column(len(TIMING_PARTS) + i)}" for i, name in enumerate(CPU_PARTS)]
+    return (
+        f"scoring time over {len(samples)} events, p50/p95 ms: "
+        + ", ".join(wall)
+        + "; scorer thread cpu p50/p95 ms: "
+        + ", ".join(cpu)
+    )
 
 
 # Errors that mean "this scorer must stop", not "this message is bad". Never counted, never
@@ -141,7 +154,7 @@ class Scorer:
         self._claimed_at = 0.0
         self._replay_own = True
         self.trimmed_claims = 0  # pending entries XAUTOCLAIM found already deleted by MAXLEN
-        self._timings: list[tuple[float, float, float, float]] = []
+        self._timings: list[TimingSample] = []
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -307,8 +320,10 @@ class Scorer:
             vector = compute_features(event, profile, state)
             verdict = evaluate_rules(event, profile, vector)
             rules_done = time.perf_counter()
+            model_cpu = time.thread_time()
             score = self._model.score(vector)
             model_done = time.perf_counter()
+            model_cpu = time.thread_time() - model_cpu
             reasons = []
             if verdict.flagged:
                 reasons.append(FlagReason.RULE)
@@ -350,18 +365,23 @@ class Scorer:
             pipe.set(dedupe_key, "1", ex=self._config.dedupe_ttl_s)
             pipe.xack(names.raw, GROUP, entry_id)
             write_started = time.perf_counter()
+            write_cpu = time.thread_time()
             self._execute(pipe, account)
+            write_done = time.perf_counter()
+            write_cpu = time.thread_time() - write_cpu
             self._record_timing(
                 (
                     (read_done - started) * 1000,
                     (rules_done - read_done) * 1000,
                     (model_done - rules_done) * 1000,
-                    (time.perf_counter() - write_started) * 1000,
+                    (write_done - write_started) * 1000,
+                    model_cpu * 1000,
+                    write_cpu * 1000,
                 )
             )
             return Outcome.SCORED
 
-    def _record_timing(self, sample: tuple[float, float, float, float]) -> None:
+    def _record_timing(self, sample: TimingSample) -> None:
         self._timings.append(sample)
         if len(self._timings) >= TIMING_EVERY:
             log.info("%s", timing_line(self._timings))
