@@ -1,6 +1,7 @@
 # CI for the fraud detection service (ADR-014 D2 and D3).
 # Runs ruff and the full suite, split into two parallel jobs (with and without a real
-# Redis), so the redis-marked tests and the slow tests run instead of skipping. The merge
+# Redis), so the redis-marked tests and the slow tests run instead of skipping, plus the
+# no-Redis half again on Windows. The merge
 # rule needs this run green with 0 skipped, and suite-complete checks nothing fell between
 # the jobs. The web job tests and builds the Angular dashboard.
 # Hardening (D3): read-only token, actions pinned to full commit SHAs,
@@ -106,12 +107,50 @@ jobs:
           WARN_MS: "90000"
         run: scripts/ci_timed_pytest.sh -m redis
 
-  # The two jobs together must have run every collected test: deselected is not skipped, so
-  # this is the check that nothing fell between them.
+  # The suite without Redis on Windows, the laptop's system (8c-4 review, section 2; mistakes
+  # row 28: a test that asserted Linux's error wording passed CI and failed on the laptop).
+  # Windows runners can't run Linux service containers, so the Redis tests stay on Linux.
+  # Kola's laptop run still gates the merge; this job finds Windows surprises earlier.
+  test-windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_SLOW_TESTS: "1"
+      PYTHONUTF8: "1"
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements-dev.lock
+          python -m pip install --no-deps -e .
+      - name: Versions
+        run: |
+          python --version
+          python -c "import platform; print(platform.platform())"
+      - name: Tests without Redis, on Windows
+        id: tests
+        env:
+          FAIL_MS: "120000"
+          WARN_MS: "90000"
+        run: scripts/ci_timed_pytest.sh -m "not redis"
+
+  # The two Linux jobs together must have run every collected test: deselected is not skipped,
+  # so this is the check that nothing fell between them. Windows must pass the same tests as
+  # test-core.
   suite-complete:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [test-core, test-redis]
+    needs: [test-core, test-redis, test-windows]
     steps:
       - name: Core plus Redis equals the whole suite
         env:
@@ -122,6 +161,16 @@ jobs:
           echo "core ${CORE} + redis ${REDIS} = $((CORE + REDIS)); whole suite ${TOTAL}"
           if [ -z "$TOTAL" ] || [ $((CORE + REDIS)) -ne "$TOTAL" ]; then
             echo "::error::the two test jobs ran $((CORE + REDIS)) tests, not all ${TOTAL}"
+            exit 1
+          fi
+      - name: Windows passed what core passed
+        env:
+          CORE: ${{ needs.test-core.outputs.passed }}
+          WINDOWS: ${{ needs.test-windows.outputs.passed }}
+        run: |
+          echo "core ${CORE}, windows ${WINDOWS}"
+          if [ -z "$WINDOWS" ] || [ "$WINDOWS" -ne "$CORE" ]; then
+            echo "::error::Windows passed ${WINDOWS} tests, test-core passed ${CORE}"
             exit 1
           fi
 
