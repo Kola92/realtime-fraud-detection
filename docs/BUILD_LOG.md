@@ -1570,3 +1570,15 @@ measured with the wall clock) fails the Redis one.
 
 Docs only; no test change.
 
+## Entry 52: the throttling wording, and D6 on covered windows (step 8c-4)
+
+- Chat 2's review of the CPU result: proven, the thread waits rather than computes; not proven,
+  why. ADR-015 Amendment 4 now names both candidates: CPU throttling (most consistent, with the
+  bursting wrinkle) and the GIL (less likely).
+- ADR-017 D6: a window covered by another window counts as hidden in Chromium on Windows, so the
+  pause can start without switching tabs.
+- Lessons row 31 (in the project's working files): a wrong skipped count in a laptop
+  expectation; any mismatch stops a merge until it's explained.
+
+Docs only; no test change.
+
