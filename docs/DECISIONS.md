@@ -1602,7 +1602,7 @@ with no source wasn't measured.
 | Render deploy, start to live | 2 min 30 s to 2 min 52 s over six deploys (`8e3011e`, `f68e8f1`, `5e9cb40`, `5ab0378`, `5bf64fa`, `8bf201b`) | Render deploy records |
 | Start command to Uvicorn up | 40 to 41 s | Render logs, `5ab0378` (14:06:36 to 14:07:17) and `8bf201b` (15:09:22 to 15:10:02) |
 | Restart resumes without seeding | logged 13:47:49 (cursor 130), 14:07:17 (cursor 130), 15:10:04 (cursor 1203); the only seeding was 12:24:42 | Render logs |
-| Wake from Render's sleep | not measured: no wake from sleep was observed on the deploy day | |
+| Wake from Render's sleep | one seen: the idle instance `fjk9l` logged `Shutting down` at 16:06:28, 15 minutes after its last request (15:51); a new instance `dj4vg` ran its start command at 16:11:25 and Uvicorn was up at 16:12:05 (40 s). The time from the waking request to the start command isn't in the logs | Render logs |
 
 **Against the estimates:**
 - Redis operations: 31 to 33 a second watched against 31.24 commands per event at about one event a
@@ -2027,6 +2027,25 @@ from spending the day's caps, and which headers protect a page that shows text f
   the browser reads before painting, after the inline script has set `data-theme`. Cost: one
   render-blocking request for a small, hashed, cacheable file. The SSR smoke test checks that the
   link isn't deferred and that the sheet holds the dark rules; with inlining back on, it fails.
+
+- **D24. An empty stats tile shows a dash after an error, and the page keeps asking** (step 8c-4,
+  Chat 2's gate review). The tiles showed "…" whenever no stats call had loaded. The browser only
+  asked again while the feed was live, so a page whose server render's call failed and whose feed
+  never went live sat on "…" for ever. Now: a failed or refused stats call (an error status or a
+  429) shows "—"; the dots stay only while an answer may still come (none yet, or the server is
+  waking). The 15 s refresh also runs while nothing has loaded, in any feed state but `paused`,
+  `limit`, `idle` and `no-api`, and the page asks at once when the feed turns live with no stats.
+  Five new tests; mutants that drop the dash, the early retry or the ask on going live each fail
+  one. What produced the "…" in Kola's phone-size shot at 16:11 UTC isn't proven: the Render logs
+  show no API or WebSocket request from any visitor between 15:51 and 16:40, the old instance shut
+  down at 16:06:28 and the new one started at 16:11:25.
+- **D25. A socket still connecting is closed once it opens** (step 8c-4, Chat 2's gate review).
+  Leaving the dashboard before the socket connected called `close()` on a `CONNECTING` socket,
+  and Chromium warned "WebSocket is closed before the connection is established" (seen in Kola's
+  phone-size shots of How it works). Now the feed drops its handlers and closes the socket from
+  `onopen`, so nothing is handled after the page goes and no warning is logged. A socket that never
+  opens just fails, as before. One new test; a mutant that closes at once fails it. The brief
+  connection this leaves only marks the demo active if the API's 30 s refresh lands inside it.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else
