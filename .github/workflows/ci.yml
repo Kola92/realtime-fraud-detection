@@ -21,6 +21,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Commit messages carry no co-author trailers and no tool names, and every author and committer
+  # uses a GitHub noreply address (28 Dec). The checks read every commit reachable from the pushed
+  # commit (for a pull request, its head), so a branch can't bring one in either.
+  commit-messages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: No co-author trailers or tool names in commit messages
+        run: |
+          pattern='co-authored-by|claude|anthropic|duet|chat ?[0-9]'
+          hits=$(git log --format='%h %s' -i -E --grep="$pattern" "$TIP")
+          if [ -n "$hits" ]; then
+            echo "These commit messages need rewording:"
+            echo "$hits"
+            exit 1
+          fi
+          echo "$(git rev-list --count "$TIP") commit messages checked, none matched."
+      - name: Every author and committer email is a GitHub noreply address
+        run: |
+          bad=$(git log --format='%h %ae %ce' "$TIP" | awk '$2 !~ /@users\.noreply\.github\.com$/ || $3 !~ /@users\.noreply\.github\.com$/ {print $1}')
+          if [ -n "$bad" ]; then
+            echo "These commits have an author or committer email that isn't a noreply address:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "$(git rev-list --count "$TIP") commits checked, all noreply."
+
   # The Python suite runs as two parallel jobs, split by the `redis` marker, so a slow runner
   # doesn't push one long job past the budget (step 8b-2 review, section 2). The markers are
   # complements, so every test lands in exactly one job; suite-complete checks the counts.
