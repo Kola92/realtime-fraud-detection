@@ -5,7 +5,7 @@ in-memory path exactly: the same features, rule flags and model scores, every tx
 exactly once, the same final account state. Then the same under three crash points and a
 stall-and-takeover. The clean run also runs under MONITOR, to prove the scorer never touches a
 truth: key: the labels now live in the same Redis as its inputs, so the import-boundary test
-alone no longer covers it (Chat 2, commit 1+2 review, section 3).
+alone no longer covers it (the commit 1+2 review, section 3).
 
 The model is trained here (200 accounts x 20 days, seed 43, a population the tests never score),
 because artifacts/ is gitignored and CI can't load the evaluation model.
@@ -35,7 +35,7 @@ from fraudsvc.scorer.model import LiveModel, anomaly_scores, choose_threshold, f
 
 pytestmark = pytest.mark.redis
 
-PARITY = GeneratorConfig(n_accounts=20, days=20)  # the clean run, under MONITOR (Chat 2: 20 x 20)
+PARITY = GeneratorConfig(n_accounts=20, days=20)  # the clean run, under MONITOR (review: 20 x 20)
 CRASH = GeneratorConfig(n_accounts=10, days=20)  # each crash run, to keep CI time down
 TRAIN = GeneratorConfig(n_accounts=200, days=20, seed=43)
 FAST = {"block_ms": 20, "claim_every_ms": 0, "claim_min_idle_ms": 0}

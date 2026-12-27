@@ -1,5 +1,5 @@
 """The demo process: timeline, restarts, the loop, the lease wait, the watcher and shutdown
-(Chat 2, addendum 2A, 2B, 3B, 3D). Real Redis; the API runs in a real uvicorn server where a
+(review, addendum 2A, 2B, 3B, 3D). Real Redis; the API runs in a real uvicorn server where a
 test needs it.
 """
 

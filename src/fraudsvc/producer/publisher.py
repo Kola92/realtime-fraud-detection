@@ -26,7 +26,7 @@ from fraudsvc.producer.truth import TruthRecord
 
 BACKLOG_LIMIT = MAXLEN_RAW // 2  # provisional; must stay well under MAXLEN_RAW
 POLL_S = 0.2
-TRUTH_TTL_S = 86_400  # live demo only, provisional (DATA_MODEL Amendment 3, Chat 2 change B)
+TRUTH_TTL_S = 86_400  # live demo only, provisional (DATA_MODEL Amendment 3, the review change B)
 
 
 class BackpressureTimeout(RuntimeError):

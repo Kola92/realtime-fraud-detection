@@ -227,7 +227,7 @@ def test_a_dead_letter_move_by_a_scorer_that_lost_its_lease_writes_nothing(setup
 
 
 def test_renewal_after_the_lease_expired_with_no_one_else_stops_the_scorer(setup):
-    """Chat 2, commit 1+2 review, section 2: a missing lease key is a lost lease. Only a fresh
+    """The commit 1+2 review, section 2: a missing lease key is a lost lease. Only a fresh
     start, through SET NX, may take it again."""
     client, names, store, scorer = setup
     first, second = make_event(minutes=0, n=1), make_event(minutes=1, n=2)

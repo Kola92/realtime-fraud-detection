@@ -286,7 +286,7 @@ def test_the_scorer_logs_where_the_step_time_went(env, monkeypatch, caplog):
 
 def test_the_cpu_columns_leave_out_time_the_thread_spent_waiting(env, monkeypatch, caplog):
     """A model step that waits 40 ms (as under a CPU quota) shows 40 ms of wall time and little
-    of the scorer thread's CPU (Chat 2's throttling check, 8c-4)."""
+    of the scorer thread's CPU (the review's throttling check, 8c-4)."""
     client, names, _, scorer = env
 
     class Waiting:

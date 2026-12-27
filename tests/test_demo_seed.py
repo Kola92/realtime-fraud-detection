@@ -1,4 +1,4 @@
-"""Seeding the demo's account state (Chat 2, addendum 2A, 3A, 3D)."""
+"""Seeding the demo's account state (review, addendum 2A, 3A, 3D)."""
 
 from datetime import timedelta
 
@@ -58,7 +58,7 @@ def test_the_timeline_splits_at_day_14_and_is_the_same_every_time(timeline):
 
 
 def test_the_demo_opens_at_08_00_utc_on_day_14(timeline):
-    # Kola's start time (step 8c-2): day 14 up to 07:59 is warm-up, never published.
+    # My start time (step 8c-2): day 14 up to 07:59 is warm-up, never published.
     opening = SMALL.start + timedelta(days=14, hours=8)
     assert START_HOUR == 8
     assert timeline.live[0][0].occurred_at >= opening

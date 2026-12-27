@@ -52,7 +52,7 @@ def alert_sha256(scores: np.ndarray, threshold: float) -> str:
 
 
 def print_cross_machine_checks(scores: np.ndarray, split: np.ndarray, threshold: float) -> None:
-    """The checks Chat 2 asked for after the score hashes differed between machines."""
+    """The checks the review asked for after the score hashes differed between machines."""
     validation = split == Split.VALIDATION
     test = split == Split.TEST
     print(f"validation alert sha256 {alert_sha256(scores[validation], threshold)}")

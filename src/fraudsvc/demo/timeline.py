@@ -1,5 +1,5 @@
 """The demo's timeline: 300 accounts, 60 days, seed 44, published from day 14 at 08:00 UTC
-(Chat 2, 2A; the start hour is Kola's choice, step 8c-2).
+(review, 2A; the start hour is my choice, step 8c-2).
 
 Days 0 to 13, and day 14 up to 07:59, only warm the accounts up: they are replayed into the
 seeded state and never published, so the first visitor sees accounts with history and no

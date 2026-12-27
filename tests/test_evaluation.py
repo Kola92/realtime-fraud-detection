@@ -1,6 +1,6 @@
 """The step 6 evaluation harness and the Isolation Forest scorer (ADR-013 D3 to D5).
 
-Small configs only (Chat 2's ruling: at most 200 accounts and 20 days, module-scoped fixtures).
+Small configs only (the review's ruling: at most 200 accounts and 20 days, module-scoped fixtures).
 The 6,000-account run lives in the evaluation script, never here.
 """
 
@@ -93,7 +93,7 @@ def test_per_account_path_matches_merged_stream(parity):
 
 
 def test_each_account_keeps_its_own_event_order_in_the_merged_stream(parity):
-    """Chat 2's watch item 1: both paths feed an account its events in the same order, ties
+    """The review's watch item 1: both paths feed an account its events in the same order, ties
     included (normal before injected, ADR-012), because the merged stream is a stable merge of
     the very tuples the per-account path iterates."""
     traffic = parity[0]
@@ -254,7 +254,7 @@ def test_training_matrix_holds_only_warm_train_rows(small):
 
 
 def test_threshold_is_computed_from_validation_rows_only(small):
-    """Chat 2's watch item 2. Poison every train and test score with NaN: if any of them reached
+    """The review's watch item 2. Poison every train and test score with NaN: if any of them reached
     the threshold, choose_threshold would refuse it."""
     _, split, _, scores = small
     poisoned = scores.copy()
@@ -300,7 +300,7 @@ def test_fit_is_deterministic_for_a_seed(small):
     assert freeze_threshold(again_scores, split) == freeze_threshold(scores, split)
 
 
-# --- Saving and loading (ADR-013 D5, Chat 2's watch item 3) ---
+# --- Saving and loading (ADR-013 D5, the review's watch item 3) ---
 
 
 @pytest.fixture

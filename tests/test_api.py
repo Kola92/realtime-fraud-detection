@@ -358,7 +358,7 @@ def test_alerts_are_the_flagged_events_newest_first(api):
 
 @pytest.mark.redis
 def test_limit_cuts_the_alerts_and_the_window_keeps_the_newest_200(redis_client, card_dir):
-    """Chat 2's check on commit 5: with more alerts than the limit, ?limit=50 returns the newest
+    """The review's check on commit 5: with more alerts than the limit, ?limit=50 returns the newest
     50 and ?limit=200 the newest 200, which is all the window keeps."""
     names = StreamNames(f"test:{uuid.uuid4()}:")
     ensure_group(redis_client, names)

@@ -35,7 +35,7 @@ from fraudsvc.scorer.model import anomaly_scores, load_model, model_alerts
 ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
 CONFIG = GeneratorConfig(n_accounts=6000, days=60)
 
-# The drain verdict rule, fixed by Chat 2's review before this version was run. "The z-score
+# The drain verdict rule, fixed by the review before this version was run. "The z-score
 # limits the model's drain recall" is YES when the model's catch rate in the z >= 3.5 bands
 # combined is at least double its rate in the z < 3.0 bands combined, and the z >= 3.5 group
 # holds at least 10 events. INCONCLUSIVE when either group has fewer than 10 events. NO
@@ -69,7 +69,7 @@ def alert_sha256(scores: np.ndarray, threshold: float) -> str:
 
 
 def print_cross_machine_checks(scores: np.ndarray, split: np.ndarray, threshold: float) -> None:
-    """The checks Chat 2 asked for after the score hashes differed between machines."""
+    """The checks the review asked for after the score hashes differed between machines."""
     validation = split == Split.VALIDATION
     test = split == Split.TEST
     print(f"validation alert sha256 {alert_sha256(scores[validation], threshold)}")

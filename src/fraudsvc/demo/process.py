@@ -1,7 +1,7 @@
 """The demo process: the API on the event loop, the scorer and producer in threads (ADR-015 D1).
 
 A thread that ends unexpectedly stops the whole process with a non-zero status, so Render
-restarts it, instead of leaving a dashboard that answers /health and never updates (Chat 2,
+restarts it, instead of leaving a dashboard that answers /health and never updates (the review,
 2B). Shutdown stops the producer, then the scorer, which releases the lease.
 """
 

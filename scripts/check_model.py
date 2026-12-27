@@ -1,4 +1,4 @@
-"""Fail a build whose freshly trained model isn't the evaluated one (Chat 2, addendum 2D).
+"""Fail a build whose freshly trained model isn't the evaluated one (review, addendum 2D).
 
 Render's build command trains with scripts/train_model.py, then runs this. It exits 1 unless
 the model card's threshold equals the threshold the ADR-013 metrics were measured at, to 12

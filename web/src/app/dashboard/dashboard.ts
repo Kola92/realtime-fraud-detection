@@ -77,7 +77,7 @@ export class Dashboard {
    * first HTML already says so. */
   private readonly noApi = inject(ApiConfig).httpUrl === null;
   /** What an empty tile shows: the loading dots while data may still come, a dash when there is
-   * no API and nothing is coming (Chat 2's phone-check note). */
+   * no API and nothing is coming (the review's phone-check note). */
   readonly empty = this.noApi ? '—' : '…';
   readonly feed = inject(LiveFeed);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));

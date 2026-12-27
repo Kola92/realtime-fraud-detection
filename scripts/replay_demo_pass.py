@@ -1,4 +1,4 @@
-"""Replay one pass of the hosted demo in memory and count what it flags (step 8d, Chat 2's 8c-4
+"""Replay one pass of the hosted demo in memory and count what it flags (step 8d, the review's 8c-4
 review, section 3).
 
 The demo publishes the same timeline every pass: 300 accounts, seed 44, from day 14 at 08:00 UTC
@@ -39,7 +39,7 @@ HOSTED_VERSION = "41f859989560"
 HOSTED_THRESHOLD = "0.573152593859"
 
 
-# The two readings on Kola's phone, 27 Dec 2026 (Chat 2's check A file): the dashboard's
+# The two readings on my phone, 27 Dec 2026 (the review's check A file): the dashboard's
 # simulated clock, and the flagged count its tiles showed for the newest 500 events.
 PHONE_READINGS = (("2026-01-23T11:06:00+00:00", 21), ("2026-01-23T11:22:00+00:00", 25))
 

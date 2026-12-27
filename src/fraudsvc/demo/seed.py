@@ -1,4 +1,4 @@
-"""Seeding the demo's account state, and clearing it at the loop (Chat 2, addendum 2A, 3A, 3D).
+"""Seeding the demo's account state, and clearing it at the loop (review, addendum 2A, 3A, 3D).
 
 Runs in the scorer's thread while it holds the lease and before its loop polls, so it is the
 only writer of account state (the one exception recorded in ADR-014). Every batch is fenced

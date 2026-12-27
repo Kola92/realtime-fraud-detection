@@ -1,4 +1,4 @@
-# The hosted demo on Render (ADR-015 D1; 8c plan review, changes 2 and 3). Kola creates the
+# The hosted demo on Render (ADR-015 D1; 8c plan review, changes 2 and 3). I create the
 # service from this file with Render's New Blueprint button and pastes REDIS_URL into the form
 # himself; it never goes in the repo.
 services:

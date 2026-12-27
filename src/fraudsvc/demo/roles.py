@@ -1,4 +1,4 @@
-"""The demo's scorer and producer, each in its own thread (Chat 2, addendum 2A and 2B).
+"""The demo's scorer and producer, each in its own thread (review, addendum 2A and 2B).
 
 The scorer thread waits for the lease, seeds if there is no cursor, then polls; it also runs
 the loop when the producer reaches the end of the timeline, because only the lease holder may
@@ -110,7 +110,7 @@ class DemoRoles:
         return None
 
     def stop(self) -> None:
-        """SIGTERM order (Chat 2, 2B): the producer, then the scorer, which releases the lease."""
+        """SIGTERM order (review, 2B): the producer, then the scorer, which releases the lease."""
         self.stopping = True
         producer, scorer = self.producer_thread, self.scorer_thread
         self.stop_producer.set()
@@ -130,7 +130,7 @@ class DemoRoles:
                 self.scorer.start()
                 break
             except LeaseHeldError:
-                # A deploy starts the new instance while the old one still runs (Chat 2, 2B).
+                # A deploy starts the new instance while the old one still runs (review, 2B).
                 self.stop_scorer.wait(self._lease_retry_s)
         self.lease_held.set()
         try:

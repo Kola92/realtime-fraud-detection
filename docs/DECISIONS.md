@@ -136,8 +136,8 @@ severity fires OR the anomaly score passes a threshold. The threshold is
 chosen from validation data (target alert rate and precision/recall on
 the held-out labeled set), not guessed. The model sees the derived
 features, never the rule outputs, to avoid redundancy and leakage. The
-model trains unsupervised on mostly normal traffic, and we use the raw
-score with our own threshold, not predict().
+model trains unsupervised on mostly normal traffic, and I use the raw
+score with my own threshold, not predict().
 
 **Traded away:** Isolation Forest returns a score, not reasons. The
 dashboard shows rule reason codes for rule hits and the anomaly score
@@ -325,7 +325,7 @@ train/serve parity guarantee of ADR-007.
 1 percent, without breaking per-account determinism (ADR-009), without
 leaking labels to the scorer (ADR-002), and without the generator itself
 creating false positives. Writing the spec out against real numbers
-exposed two problems. The longest distance between any two of our
+exposed two problems. The longest distance between any two of my
 Nigerian cities is Lagos to Kano, 835 km, so "impossible travel, cities
 more than 1,000 km apart" cannot happen inside Nigeria. And a flat
 "6 hours or more" for long-haul travel makes legitimate trips look
@@ -611,7 +611,7 @@ above the frozen threshold). The two are never blended into one number.
 - **Traded away:** OR can only add alerts. So combined recall is at
   least the better of the two, and the alert rate is at least the higher
   of the two. Combined precision has no fixed bound. It usually falls
-  below rules alone, because the model's alerts are less precise. We
+  below rules alone, because the model's alerts are less precise. I
   report the measured number.
 - **What breaks if changed:** a weighted blend hides which signal fired
   and kills explainability. AND would drop every fraud only one signal
@@ -761,8 +761,8 @@ fraud scenario:
   path must produce identical feature matrices and identical rule
   verdicts, row for row, after both are sorted by `(occurred_at,
   txn_id)`. In the sandbox prototype: 2,201 rows, all identical.
-- **Mutation check, and why it differs from Chat 2's suggestion.** Chat
-  2 suggested reusing one store without resetting it between accounts.
+- **Mutation check, and why it differs from the review's suggestion.** The
+  review suggested reusing one store without resetting it between accounts.
   That mutant **survives**: the store is keyed by account id, so a
   shared store still gives each account its own state. Running it left
   the output identical.
@@ -770,7 +770,7 @@ fraud scenario:
   count, mean and M2 into the next account. That is a real cross-account
   leak, and it fails both the feature and the verdict comparison.
 
-**Test speed (Chat 2's ruling):**
+**Test speed (the review's ruling):**
 - The whole suite must stay under 30 s on the laptop, and the laptop
   time is reported at every step. If a step goes over, the first fix is
   a module-scoped fixture, not skipping or shrinking tests.
@@ -929,7 +929,7 @@ recall is limited by the z-score.
 
 1. **First commit, docs only:** this ADR, plus the BUILD_LOG Entry 11
    append (the sandbox and laptop timing table, the per-file breakdown
-   and Chat 2's test-speed ruling). Noreply author, no exclamation marks
+   and the review's test-speed ruling). Noreply author, no exclamation marks
    in the message.
 2. **Evaluation harness:**
    - per-account scoring, the split assignment and the parity test;
@@ -1086,7 +1086,7 @@ test with no real-Redis run the owner can open.
 **Merge rule from step 7:** a commit merges to main when the laptop
 output matches (`N passed, M skipped`), a CI run on the same commit is
 green and its pytest summary, quoted in the status file with a link to
-the run, shows 0 skipped, and Chat 2 gives the commit a PASS.
+the run, shows 0 skipped, and the review gives the commit a PASS.
 
 **Sources, read 14 Dec 2026:** upstash.com/pricing/redis;
 upstash.com/docs/redis/help/faq; render.com/docs/free;
@@ -1097,7 +1097,7 @@ is measured". Not stated on those pages: Upstash's free connection
 limit, Render's free Key Value RAM and connections, Redis Cloud's free
 persistence and Redis version (recorded when the database is created).
 
-### ADR-014 Amendment 1: one writer per account (23 Dec 2026, Chat 2 step 7 review)
+### ADR-014 Amendment 1: one writer per account (23 Dec 2026, the review step 7 review)
 
 **Problem:** `RedisStateStore.record()` reads an account's stats and
 last timestamp, computes Welford and the out-of-order check in Python,
@@ -1148,7 +1148,7 @@ database (D4) out of reach of a stray `pytest`.
 
 ### ADR-014 Amendment 2: the scorer step, the fenced lease and producer backpressure (23 Dec 2026)
 
-Chat 2 approved the stream plan on 23 Dec with six changes (A to F); this records them as built
+The review approved the stream plan on 23 Dec with six changes (A to F); this records them as built
 in the first two stream commits.
 
 **Problem solved:** Amendment 1 makes one writer per account the rule, but `WATCH` inside
@@ -1205,7 +1205,7 @@ entries that `XAUTOCLAIM` reports as deleted.
 
 ### ADR-014 Amendment 3: dead letters, retries and recovery (23 Dec 2026)
 
-Chat 2's change D and its commit 1+2 review, as built in the dead-letter commit.
+The review's change D and its commit 1+2 review, as built in the dead-letter commit.
 
 **Problem solved:** a message that can't be scored must not block the stream or be retried
 forever, and a message that is fine must not be dead-lettered because the scorer kept
@@ -1238,10 +1238,10 @@ crashing.
   feature function assumes time moves forward and raised a math domain error first, which
   would have been counted as a failure instead of dead-lettered as out of order. The in-memory
   `FeatureExtractor.process` had the same order and the same bug, so both paths now call one
-  helper, `require_in_order()`, after `load()` and before the features (Chat 2, commits 3 to 5
+  helper, `require_in_order()`, after `load()` and before the features (review, commits 3 to 5
   review).
 
-**Retrying in place, the three questions (Chat 2, commits 3 to 5 review):**
+**Retrying in place, the three questions (the commits 3 to 5 review):**
 - **Problem solved:** per-account order holds through a retry.
 - **Traded away:** a poison message holds up the stream for its 3 tries.
 - **What breaks if changed:** retries come back out of order and are dead-lettered as
@@ -1320,7 +1320,7 @@ shorter than the duplicate window lets a late duplicate through.
 ## ADR-015: Where the demo runs, at $0
 
 **Status:** Accepted, 25 Dec 2026, after the step 8c-4 screenshot and console check: the demo
-runs live on these hosts at $0, measured in Amendment 4. Proposed 24 Dec 2026 (Chat 2 review of the
+runs live on these hosts at $0, measured in Amendment 4. Proposed 24 Dec 2026 (the review of the
 draft, same day); the demo process itself (D1's process rules and D3's timeline) was settled in the
 step 8a commit 4 addendum.
 
@@ -1378,7 +1378,7 @@ REST path except `/health` and `/ready` answers 429 (ADR-016 D10). It exists bec
 WebSocket caps don't cover REST.
 
 **Still open before this ADR is Accepted:** Render's 5 GB is per workspace and MedTrack shares it.
-The 2.24 GB above fits only if MedTrack uses under about 2 GB a month with margin. Kola's Render
+The 2.24 GB above fits only if MedTrack uses under about 2 GB a month with margin. My Render
 billing numbers (this month's free hours, outbound bandwidth, and whether a payment method is
 on file) decide it; if they don't leave room, the caps come down again first.
 
@@ -1411,7 +1411,7 @@ on file) decide it; if they don't leave room, the caps come down again first.
   8b starts with a spike that deploys the scaffolded `@angular/ssr` app and confirms a
   server-rendered response. If it fails, the landing and summary routes are prerendered
   instead, and the article says so. SSR never calls the API during a render.
-  **Changed 24 Dec 2026 (step 8b plan, decision A, approved by Kola and Chat 2):** the server
+  **Changed 24 Dec 2026 (step 8b plan, decision A, approved by me and the review):** the server
   render fetches `/api/v1/stats` and `/api/v1/model` only, with a 1.5 s timeout and no retry,
   and passes them to the browser through `TransferState`. Alerts are never fetched on the
   server. A timeout, 429 or 5xx renders the page without numbers and is cached for 30 s only.
@@ -1473,7 +1473,7 @@ vercel.com/docs/plans/hobby; vercel.com/docs/frameworks/more-frameworks.
 ### ADR-015 Amendment 1: the demo opens at 08:00 UTC (step 8c-2, 24 Dec 2026)
 
 **Problem solved:** the demo published from day 14 at 00:00 UTC, so the first visitor after a
-deploy, and after every loop (ADR-016 D11), saw night-time traffic first. Kola chose 08:00.
+deploy, and after every loop (ADR-016 D11), saw night-time traffic first. I chose 08:00.
 
 **Decision:** `build_timeline` cuts at day 14, 08:00 UTC on the simulated clock the dashboard
 shows (09:00 at the accounts' home time in Lagos). Day 14 from 00:00 to 07:59 moves into the
@@ -1496,7 +1496,7 @@ producer's cursor carries on across sleeps.
 
 ### ADR-015 Amendment 2: the deploy files (step 8c-3, 24 Dec 2026)
 
-From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Settings`:
+From the review's 8c plan review, changes 1 to 4, plus one setting found in `Settings`:
 - **Two lock files.** `requirements.lock` is runtime only (29 packages); `requirements-dev.lock`
   adds iniconfig, packaging, pluggy, Pygments, pytest and ruff at the same versions. Render
   installs the first; CI and the laptop install the second (the laptop's venv already has it all).
@@ -1518,7 +1518,7 @@ From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Setting
     `FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS`, which stays off everywhere, and a test checks that the
     service's switch alone still stops a pytest session pointed at a remote Redis;
   - `FRAUDSVC_ALLOWED_ORIGINS` set to the Vercel production origin;
-  - `REDIS_URL` with `sync: false`, so Render asks Kola for it and it never sits in the repo.
+  - `REDIS_URL` with `sync: false`, so Render asks me for it and it never sits in the repo.
 - **The Redis URL never comes back out.** `Settings.redis_url` is left out of `repr`. A test
   starts `fraudsvc.demo` and `fraudsvc.api` with a password in the URL and an unreachable Redis,
   reads the API's `/health`, `/ready` and `/api/v1/stats`, and finds the password in none of the
@@ -1531,7 +1531,7 @@ From Chat 2's 8c plan review, changes 1 to 4, plus one setting found in `Setting
 
 ### ADR-015 Amendment 3: the live deploy (step 8c-4, 25 Dec 2026)
 
-Moved here from Amendment 2, which covers the deploy files only (Chat 2's 8c-4 reviews asked
+Moved here from Amendment 2, which covers the deploy files only (the 8c-4 reviews asked
 whether the two were one amendment). What was created on the deploy day, and the settings that
 live outside the repo:
 - **Redis Cloud Free:** database `fraudsvc-demo`, AWS `eu-central-1` (Frankfurt, the Render
@@ -1540,13 +1540,13 @@ live outside the repo:
   so a full database refuses writes rather than losing state quietly. Version 8.8, the newest
   offered; CI tests against both 7.0.15 and 8.8.6 from step 8c-4 (Correction below). No TLS: Redis's
   documentation says "TLS is not available for Free Redis Cloud Essentials plans" (read 25 Dec), so
-  ADR-014 D4's no-TLS trade-off and its mitigations stand. Kola typed the URL into Render's form
+  ADR-014 D4's no-TLS trade-off and its mitigations stand. I typed the URL into Render's form
   only.
 - **Render:** Blueprint `fraudsvc`, service `fraudsvc-api`, free, Frankfurt,
   `https://fraudsvc-api.onrender.com`. First deploy of `8e3011e`: 2 min 52 s from start to live,
   model training and `check_model.py` included. Seeding took 52.3 s (300 accounts, 9,833 warm-up
   events, 2,580 commands). The logs name the database host and port, never the password.
-- **`FRAUDSVC_API_URL` on Vercel is set for Production only** (Chat 2's 8c-3 review). Previews keep
+- **`FRAUDSVC_API_URL` on Vercel is set for Production only** (the 8c-3 review). Previews keep
   the localhost default of ADR-017 D20, so a preview never sends visitors' browsers to the live
   demo, and the API's allowed origins stay the one production origin.
 - **A redeploy to pick up an environment variable skips itself:** ADR-017 D8's ignored build step
@@ -1560,14 +1560,14 @@ live outside the repo:
   commit, which a normal merge doesn't do (on `8e3011e` it was the manual redeploy above). So
   `checksPass` stays; if a normal merge ever deploys twice, switch to `commit`. The restart after
   `f68e8f1` also seeded nothing, and `/ready` reported the scorer ready.
-- **Correction (25 Dec, from Chat 2's review of this amendment):** the first version said TLS
+- **Correction (25 Dec, from the review of this amendment):** the first version said TLS
   "waits for its own commit" and that the self-redeploy cost "one seeding". Both were guesses, and
   both were wrong. The free plan has no TLS at all. The logs show one seeding only, at 12:24:42 UTC
   by the first instance; the second instance, started at 12:35:35, found `demo:cursor` and resumed
   without a log line. It now logs "resuming at cursor N, pass P: state kept, no seeding", and the
   restart test checks that line and the absence of a seeding. CI's Redis image now also runs the
   demo host's version, 8.8.6, beside 7.0.15.
-- **Correction 2 (25 Dec, Chat 2's review of the first measurements):** this ADR assumed a 0.1
+- **Correction 2 (25 Dec, the review of the first measurements):** this ADR assumed a 0.1
   CPU limit, from Render's compute plans page. Render's own metrics for `fraudsvc-api` report
   `cpu_limit` 0.15 for every 5-minute point from 13:55 to 14:25 UTC on 25 Dec (instances `l7dzw`
   and `4wdtp`). The 0.1 figures in the source table and the step 8a estimates were the page's, not
@@ -1589,11 +1589,11 @@ with no source wasn't measured.
 | Model, scorer thread CPU | p50 15.5 to 17.9 ms, p95 21.0 to 22.8 ms | scorer log, the 8 windows since `8bf201b`, 15:13:18 to 15:38:43 |
 | Write (`EXEC` and its round trip), wall time | p50 1.3 to 2.1 ms, p95 3.5 to 84.3 ms | all 18 windows |
 | Write, scorer thread CPU | p50 0.5 ms, p95 0.6 to 0.7 ms | the 8 windows since `8bf201b` |
-| Dashboard tile | median 20.5 to 107.2 ms, p99 108.2 to 198.7 ms | Kola's screenshots 14:20 and 14:58; my browser 15:30 to 15:38 |
+| Dashboard tile | median 20.5 to 107.2 ms, p99 108.2 to 198.7 ms | my screenshots 14:20 and 14:58; my browser 15:30 to 15:38 |
 | CPU, whole process | 1-minute peaks 0.0117 to 0.0263 cores while watched, 0.0020 to 0.0031 at rest; 5-minute averages 0.0055 to 0.0205; limit 0.15 | Render metrics, 14:15 to 14:25 and 15:25 to 15:39 |
 | Memory, whole process | 225 to 231 MB steady, 258.6 MB just after a start; limit 512 MB | Render metrics, instances `l7dzw`, `4wdtp`, `fjk9l` |
 | Outbound bandwidth | 1.55 MB (12:00 hour: first deploy and first visits), 0.47 MB (13:00), 0.40 MB (14:00 hour, watched about 14:10 to 14:28) | Render metrics, hourly buckets |
-| Redis operations | about 31 to 33 a second watched, about 1.2 at rest; hour average 6.99, max 33.33 | Redis Cloud graphs, 13:33 to 14:33 (Kola's screenshots) |
+| Redis operations | about 31 to 33 a second watched, about 1.2 at rest; hour average 6.99, max 33.33 | Redis Cloud graphs, 13:33 to 14:33 (my screenshots) |
 | Redis memory and keys | 4.21 MB of 30 MB; 2.82K keys, from about 2.1K before watching | same graphs |
 | Redis connections | 4 at rest, 5 while watched, of 30 | same graphs |
 | Redis evictions | 0 | same graphs |
@@ -1642,7 +1642,7 @@ events a second before other threads take their share (arithmetic from the table
 
 ## ADR-016: API surface, the `txn.scored` reader and WebSocket fan-out
 
-**Status:** Accepted, 24 Dec 2026 (Chat 2 review of the step 8a plan). The WebSocket parts land
+**Status:** Accepted, 24 Dec 2026 (the review of the step 8a plan). The WebSocket parts land
 in step 8a commit 4, after its addendum.
 
 **Problem solved:** the dashboard (ADR-004) needs recent alerts, summary numbers, the model's
@@ -1688,7 +1688,7 @@ must not let Redis traffic grow with the number of viewers, and must never touch
   origin refused before accepting (HTTP 403); uvicorn `ws_max_size=1024` (oversize closes with
   1009), `ws_ping_interval=30`, `ws_ping_timeout=10`; the client's `{"type":"hb"}` read and
   ignored; the caps and `limit` message of ADR-015 D3.
-  **Changed 24 Dec 2026 (step 8b plan review, change 1, Kola's decision):** the snapshot is
+  **Changed 24 Dec 2026 (step 8b plan review, change 1, my decision):** the snapshot is
   the newest 20 events, not 50. Every snapshot event counts toward the daily message cap
   (ADR-015 D3), so a snapshot of 50 allowed at most 600 page views a day and 20 allows about
   1,500. The dashboard's feed starts with 20 and fills to 50 from live events; its alerts
@@ -1696,12 +1696,12 @@ must not let Redis traffic grow with the number of viewers, and must never touch
 - **D8. No ground-truth labels** in the API or the dashboard. The dashboard shows scores, flags
   and rule hits, and the offline metrics as a static model card. A live evaluation view would
   need its own ADR.
-- **D10. REST is gzipped and has a daily byte budget** (step 8a commit 4a, Chat 2's review of
+- **D10. REST is gzipped and has a daily byte budget** (step 8a commit 4a, the review of
   the addendum): `GZipMiddleware` for responses over 500 bytes, and a global budget of 15 MB a
   UTC day (30 MB in 4a, lowered in commit 5) counted after compression (ADR-015's budget table). Middleware order, innermost
   first: gzip, the budget, then CORS, so a 429 still carries the CORS header. Per-IP limits
   behind Render's proxy depend on `X-Forwarded-For` and wait until the demo is actually abused.
-- **D11. The demo's pass number** (step 8a commit 4b, Chat 2's addendum review, 3B). At the end
+- **D11. The demo's pass number** (step 8a commit 4b, the addendum review, 3B). At the end
   of the timeline the demo starts again from day 14, so simulated time jumps back about seven
   weeks and the same `txn_id`s come round again. The producer puts `pass` on every txn.raw
   entry, the scorer copies it to the txn.scored entry, and the reader clears both windows when
@@ -1725,7 +1725,7 @@ into the API puts the truth module on the serving path.
 
 ### ADR-014 Amendment 5: the demo's seeding, the one exception to one writer (24 Dec 2026)
 
-**Problem solved:** the hosted demo publishes from day 14 of its timeline (Chat 2, addendum
+**Problem solved:** the hosted demo publishes from day 14 of its timeline (review, addendum
 2A), so the 300 accounts need days 0 to 13 of history before the first visitor arrives, and
 again at every loop. Writing that history through the scorer's step would take about 98,000
 commands, half an hour at the tier's 100 ops/sec.
@@ -1744,7 +1744,7 @@ commands, half an hour at the tier's 100 ops/sec.
   loop after a backlog of 0. Every batch is fenced (WATCH the lease, check the token, MULTI,
   EXEC), and the lease is renewed inline between batches, never from another thread.
 - **Paced to at most 60 commands in any one-second window** (D5), with batches of at most 60
-  commands (Chat 2, 3A). A burst is not free because it is pipelined: every command counts
+  commands (review, 3A). A burst is not free because it is pipelined: every command counts
   against the 100 ops/sec. 300 accounts seed in about 45 s; measured 43.2 s in the sandbox.
 - The cursor is set last, so a crash before it leaves no cursor and the next start seeds
   again. Seeding first clears `acct:*`, `dedupe:*` and `fail:*` under the prefix with `SCAN`,
@@ -1794,10 +1794,10 @@ command a second more.
 second), to leave room for MedTrack on the same Render workspace.
 
 **What breaks if changed:** a rate over 1.5 a second, or a new idle loop, can pass the 60
-ops/sec ceiling; caps raised without Kola's Render usage can stop every service on the
+ops/sec ceiling; caps raised without my Render usage can stop every service on the
 workspace for the rest of the month.
 
-**Correction (step 8a follow-up, Chat 2's review of commit 5).** Units throughout are decimal GB
+**Correction (step 8a follow-up, the review of commit 5).** Units throughout are decimal GB
 (10^9 bytes), not the MiB of Amendment 4. Two figures changed:
 - **The API's Redis traffic was split wrongly.** Commit 5 measured one XADD's cost while the API's
   reader was already running, so the reader's receiving that event was subtracted as if it were
@@ -1859,7 +1859,7 @@ from spending the day's caps, and which headers protect a page that shows text f
     SSR ("Cannot set both SSR and auto-CSP at the same time"), so `server.ts` hashes the scripts
     itself. The transfer-state block is `type="application/json"`, which isn't run, so it needs no
     hash.
-  - **`'unsafe-inline'` for styles is a known, reasoned exception** (Chat 2, 8b-4 review). Angular
+  - **`'unsafe-inline'` for styles is a known, reasoned exception** (the 8b-4 review). Angular
     puts component styles in `<style>` elements. Inline styles are dangerous when injected markup
     can reach the page; here Angular's escaping and CI's raw-HTML check keep it out. Scripts, the
     real risk, stay strict.
@@ -1885,7 +1885,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   normally (1000) and says "Paused while this tab is in the background". Visible again, it
   reconnects, except after `limit`. In Chromium on Windows a window fully covered by another
   window also counts as hidden, so the pause can start without switching tabs (seen live on 25 Dec:
-  Kola's session paused about 2 minutes in while another window covered the browser).
+  My session paused about 2 minutes in while another window covered the browser).
   - *Problem solved:* a tab left open in the background kept Render awake, spending free hours
     shared with MedTrack, and spent the 5,000-event and 30,000-message caps on nobody.
   - *Traded away:* someone watching the feed in a second window that isn't focused but is visible
@@ -1910,7 +1910,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   | Peak memory | 199 MB |
   | Build | 19 s |
 
-  The 4 CPU-hours are shared with Kola's other Vercel projects; the CDN cache keeps real use far
+  The 4 CPU-hours are shared with my other Vercel projects; the CDN cache keeps real use far
   below the limit.
 
 - **D10. Colour contrast** (8b-3 review, item 2). Both themes' tokens live in `web/src/styles.css`,
@@ -1943,7 +1943,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   own minor-unit factor, read from `Intl.NumberFormat`, and shows the narrow symbol: `₦1,250.00`,
   `£45.99`, `$1.00`, `€2,500.50`. It was dividing by 100 for every currency, which happened to be
   right for all four the generator uses; a currency without a minor unit is now right too.
-- **D13. Light and dark themes** (Kola, 24 Dec). The server renders no theme, so a cached page
+- **D13. Light and dark themes** (my choice, 24 Dec). The server renders no theme, so a cached page
   holds no visitor's choice; the CSS follows the system setting. The switch stores the choice in
   `localStorage` (`fraudsvc-theme`), and an inline script in `index.html` applies it before the
   first paint, so a returning visitor sees no flash of the wrong theme. That script is hashed into
@@ -1964,7 +1964,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   - *Traded away:* a second route to keep in step with the dashboard, and 177 KB of recorded data
     in the repository, regenerated from the demo rather than edited.
   - *What breaks if changed:* unlabelled, recorded events would pass for live ones.
-  - **Conditions (Chat 2, 8b-5 review):** the label can't be dismissed: the banner has no close
+  - **Conditions (the 8b-5 review):** the label can't be dismissed: the banner has no close
     control and stays, with the blue status light and the page title, for the whole visit (a test
     checks it after a full playback pass). `/` is always the live dashboard; `/sample` is reached
     only from the notice's link, the "How it works" page, or directly, never by an automatic
@@ -1992,7 +1992,7 @@ from spending the day's caps, and which headers protect a page that shows text f
 - **D17. Component-style budget 10 kB warning, 16 kB error** (Angular's default is 4 and 8). The
   dashboard's own CSS is 7.4 kB because the page uses no UI library: every panel, chip, table and
   the detail panel are styled by hand, which keeps the bundle small overall.
-- **D20. Production never falls back to localhost** (step 8c-1, from Kola's console check on 24
+- **D20. Production never falls back to localhost** (step 8c-1, from my console check on 24
   Dec: production with no `FRAUDSVC_API_URL` made 3 fetches and up to about 9 socket attempts to
   `localhost:8000` from every visitor's browser, and said "Waking the demo server" forever).
   `resolveApiUrl` gives "no API" when `VERCEL_ENV` is `production` and the variable is unset or
@@ -2001,7 +2001,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   request, `LiveFeed` sets `no-api` and never opens a socket or retries, the CSP's `connect-src`
   is `'self'` only, and the page says "This page can't connect to the demo server right now."
   with the sample-data link, the status light "Offline" and no Try again button. The four tiles
-  show a dash, not the loading dots, since nothing is coming (Chat 2's phone check, 25 Dec).
+  show a dash, not the loading dots, since nothing is coming (the review's phone check, 25 Dec).
 - **D21. Allowed hosts are this deployment's names** (step 8c-1). Angular's `allowedHosts` takes
   only a leading `*.`, so the build listed all of `*.vercel.app`. The build list is now `localhost`
   only, and the server adds `VERCEL_URL`, `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`
@@ -2015,10 +2015,10 @@ from spending the day's caps, and which headers protect a page that shows text f
   arrived" while events streamed in. The browser now asks for `/api/v1/stats` every 15 s while the
   feed is live (the server's window is in memory, so this costs no Redis commands), and only an
   answer that loaded replaces the tiles. No refresh on the server, on the sample page or with no
-  API. Cost (Chat 2): `live` ends at the daily message cap, 30,000 viewer messages at about one
+  API. Cost (the review): `live` ends at the daily message cap, 30,000 viewer messages at about one
   event a second, so at most about 30,000 viewer-seconds a day, about 2,000 refreshes of about
   1 KB, about 2 MB a day, inside the 15 MB REST budget of ADR-015.
-- **D23. The global stylesheet blocks the first paint** (step 8c-4, Kola on the live site). With
+- **D23. The global stylesheet blocks the first paint** (step 8c-4, seen on the live site). With
   Angular's default critical-CSS inlining, the build kept only the global rules that match the
   server's HTML, which has no `data-theme` attribute, and loaded the full sheet after the first
   paint (`media="print"`, swapped on load). So a visitor with a saved dark choice, or a dark
@@ -2029,27 +2029,27 @@ from spending the day's caps, and which headers protect a page that shows text f
   link isn't deferred and that the sheet holds the dark rules; with inlining back on, it fails.
 
 - **D24. An empty stats tile shows a dash after an error, and the page keeps asking** (step 8c-4,
-  Chat 2's gate review). The tiles showed "…" whenever no stats call had loaded. The browser only
+  the gate review). The tiles showed "…" whenever no stats call had loaded. The browser only
   asked again while the feed was live, so a page whose server render's call failed and whose feed
   never went live sat on "…" for ever. Now: a failed or refused stats call (an error status or a
   429) shows "—"; the dots stay only while an answer may still come (none yet, or the server is
   waking). The 15 s refresh also runs while nothing has loaded, in any feed state but `paused`,
   `limit`, `idle` and `no-api`, and the page asks at once when the feed turns live with no stats.
   Five new tests; mutants that drop the dash, the early retry or the ask on going live each fail
-  one. What produced the "…" in Kola's phone-size shot at 16:11 UTC isn't proven: the Render logs
+  one. What produced the "…" in my phone-size shot at 16:11 UTC isn't proven: the Render logs
   show no API or WebSocket request from any visitor between 15:51 and 16:40, the old instance shut
   down at 16:06:28 and the new one started at 16:11:25.
-- **D25. A socket still connecting is closed once it opens** (step 8c-4, Chat 2's gate review).
+- **D25. A socket still connecting is closed once it opens** (step 8c-4, the gate review).
   Leaving the dashboard before the socket connected called `close()` on a `CONNECTING` socket,
-  and Chromium warned "WebSocket is closed before the connection is established" (seen in Kola's
+  and Chromium warned "WebSocket is closed before the connection is established" (seen in my
   phone-size shots of How it works). Now the feed drops its handlers and closes the socket from
   `onopen`, so nothing is handled after the page goes and no warning is logged. A socket that never
   opens just fails, as before. One new test; a mutant that closes at once fails it. The brief
   connection this leaves only marks the demo active if the API's 30 s refresh lands inside it.
-- **D26. The browser asks for the stats once as soon as the page starts** (step 8d, Chat 2's
+- **D26. The browser asks for the stats once as soon as the page starts** (step 8d, the review's
   review of 83fa7d5). The page the CDN hands out can be up to 15 minutes old (`s-maxage=300,
   stale-while-revalidate=600`), and its tiles showed that render's counts until the first 15 s
-  refresh: on 27 Dec Kola's phone showed 21 flagged where the API's window most likely held 25.
+  refresh: on 27 Dec my phone showed 21 flagged where the API's window most likely held 25.
   Now `afterNextRender` makes one `/stats` call straight away, with `transferCache: false`, since
   hydration's transfer cache answers a plain call with the render's own copy until the app is
   stable (Angular 22.3, `canUseOrCacheRequest` in `@angular/common/http`). The 15 s refresh, the

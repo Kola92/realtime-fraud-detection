@@ -152,7 +152,7 @@ jobs:
   # The suite without Redis on Windows, the laptop's system (8c-4 review, section 2; mistakes
   # row 28: a test that asserted Linux's error wording passed CI and failed on the laptop).
   # Windows runners can't run Linux service containers, so the Redis tests stay on Linux.
-  # Kola's laptop run still gates the merge; this job finds Windows surprises earlier.
+  # My laptop run still gates the merge; this job finds Windows surprises earlier.
   test-windows:
     runs-on: windows-2025
     timeout-minutes: 20
@@ -226,7 +226,7 @@ jobs:
             exit 1
           fi
 
-  # The Angular dashboard (step 8b). Kola's laptop can't install npm packages, so this job is
+  # The Angular dashboard (step 8b). My laptop can't install npm packages, so this job is
   # the dashboard's only test run outside the sandbox (step 8b plan, decision B).
   web:
     runs-on: ubuntu-24.04

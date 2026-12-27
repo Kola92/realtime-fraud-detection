@@ -1,4 +1,4 @@
-"""Read the hosted demo's window counts two ways at the same moment (step 8d, Chat 2's review of
+"""Read the hosted demo's window counts two ways at the same moment (step 8d, the review of
 83fa7d5).
 
 1. The dashboard page `/` from Vercel: its cache headers, and the stats the server render put

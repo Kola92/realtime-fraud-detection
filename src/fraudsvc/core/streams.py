@@ -58,12 +58,12 @@ class StreamNames:
 
     @property
     def demo_cursor(self) -> str:
-        """Index of the next timeline event to publish; set last by seeding (Chat 2, 2A)."""
+        """Index of the next timeline event to publish; set last by seeding (review, 2A)."""
         return f"{self.prefix}demo:cursor"
 
     @property
     def demo_pass(self) -> str:
-        """Which pass through the timeline this is; incremented at the loop (Chat 2, 3B)."""
+        """Which pass through the timeline this is; incremented at the loop (review, 3B)."""
         return f"{self.prefix}demo:pass"
 
     def demo_published(self, day: str) -> str:

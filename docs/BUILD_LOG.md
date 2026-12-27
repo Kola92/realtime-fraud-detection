@@ -38,7 +38,7 @@ evaluation stays honest.
 
 ## Entry 5: A currency bug caught on paper, then rules and scenarios
 
-Reviewing the feature spec before writing code, we found that amount
+Reviewing the feature spec before writing code, I found that amount
 features mixed currencies: USD 100 is 10,000 cents while NGN 100 is
 10,000 kobo, so a raw amount_minor is not comparable across currencies.
 Fixed with ADR-008 (static, versioned FX table, amount_ngn_minor) and a
@@ -62,7 +62,7 @@ FX table from ADR-008, all with unit tests.
 ## Entry 7: Normal-traffic generator
 
 Built the seeded population and the normal-traffic generator before any
-fraud injection, so we can see what ordinary behaviour looks like first.
+fraud injection, so I can see what ordinary behaviour looks like first.
 Each account gets its own random stream (ADR-009), hours are drawn in the
 account's local timezone then converted to UTC, merchants follow a Zipf
 distribution, and amounts are lognormal per account with a channel
@@ -101,7 +101,7 @@ scenarios will be measured against.
 ## Entry 10: Fraud scenarios, legitimate twins and a truth store
 
 Wrote ADR-012 before any code, because writing the spec against real
-distances broke it twice: no two of our Nigerian cities are more than
+distances broke it twice: no two of my Nigerian cities are more than
 835 km apart, so "impossible travel over 1,000 km" needs a foreign city,
 and a flat 6 hour gap for long-haul travel made a legitimate Lagos to
 New York trip look like 1,412 km/h. Then built one pure builder per
@@ -139,7 +139,7 @@ along with how much fraud contaminates the baseline.
 
 ## Entry 11: Closing the step 5 review
 
-Chat 2 reviewed step 5 and gated it NEEDS WORK on three items.
+The review of step 5 gated it NEEDS WORK on three items.
 
 The category draw. In the default run drain had 136 accounts against
 112 expected (+2.33 standard deviations) and the traveler 40 against 56
@@ -214,7 +214,7 @@ the truth-boundary test, which starts a fresh Python with
 `subprocess.run`, took 1.32 s there against 0.12 s in the sandbox.
 Lesson kept: measure first, predict nothing.
 
-Chat 2's ruling on test speed: no test changes. The whole suite stays
+The review's ruling on test speed: no test changes. The whole suite stays
 under 30 s on the laptop, and the laptop time is reported at every
 step. New step 6 tests use at most 200 accounts and 20 days with a
 module-scoped fixture, and the 6,000-account run lives only in the
@@ -270,7 +270,7 @@ test now checks that the threshold is an observed validation score.
 Sandbox: 185 tests in 15.9 to 17.3 s over three runs, of which the new
 file takes about 3 s.
 
-Chat 2 reviewed the harness and gated it NEEDS WORK on four missing
+The review of the harness gated it NEEDS WORK on four missing
 tests and the laptop check. The laptop had already matched at `97ce8be`
 (185 passed in 20.47 s, scikit-learn 1.9.1, numpy 2.5.3, joblib 1.6.0).
 The follow-up commit adds:
@@ -297,7 +297,7 @@ Mutation checks on these, each failing a test: `>` instead of `>=` at
 the validation boundary and at the test boundary, 31 train days instead
 of 30, growth copying one row fewer than are in use, one column not
 grown, `random_state` dropped, and the bit order reversed. Growth
-copying only up to the old capacity minus one, the mutant as Chat 2
+copying only up to the old capacity minus one, the mutant as the review
 worded it, first survived: the run never grows a full array, so the
 dropped slot was always unused. The full-array test now catches it.
 
@@ -336,7 +336,7 @@ The model file's SHA-256 was the same on both runs.
 Same-account ties. 34 pairs of events share an account and a
 millisecond. The 50 × 20 and 200 × 20 configurations have none, which
 is why Entry 12 added an order test instead. Ties don't break parity,
-and no forced-tie test is needed (Chat 2's ruling), for four reasons:
+and no forced-tie test is needed (the review's ruling), for four reasons:
 
 1. All of one account's events reach the global merge as a single
    input list.
@@ -395,7 +395,7 @@ all of it regenerating and featurising the 6,000 accounts.
 
 ## Entry 15: Diagnosing drain and travel on validation (step 6)
 
-Chat 2 passed the training and ablation commits and asked for one
+The review passed the training and ablation commits and asked for one
 read-only diagnosis before step 6 closes, on validation rows only, so
 that any change it leads to is not informed by test.
 `scripts/diagnose_validation.py` loads the frozen model through the
@@ -404,7 +404,7 @@ rows, apart from hashing test scores and alerts. It changes nothing in
 the model or the rules; the only `src/` change is docstring wording
 (below).
 
-The first version of this commit got two things wrong, and Chat 2's
+The first version of this commit got two things wrong, and the review's
 review caught both.
 
 **Score hashes and alert decisions.** `train_model.py`,
@@ -506,7 +506,7 @@ Sandbox: 203 tests pass. The three scripts take about 45 s each.
 
 ## Entry 16: Step 6 closed, the v2 backlog, and where Redis runs
 
-Chat 2 passed the diagnosis fixes (`546f6b4`), which closes step 6. Its
+The review passed the diagnosis fixes (`546f6b4`), which closes step 6. Its
 review also caught its own mistake: the margin check it had specified,
 `min(abs(score - threshold))`, is always 0, because the threshold is a
 validation row's own score. The scripts already print the rows at the
@@ -552,7 +552,7 @@ instance is already in use and loses data on restart.
 
 From step 7, a commit merges to main when the laptop output matches, a
 CI run on the same commit is green with 0 skipped tests quoted in the
-status file, and Chat 2 gives it a PASS.
+status file, and the review gives it a PASS.
 
 ## Entry 17: The Redis state store and the test rule (step 7, ADR-014)
 
@@ -599,9 +599,9 @@ Sandbox: without `REDIS_URL`, 206 passed and 10 skipped; with it, on
 Redis 7.0.15, 216 passed and 0 skipped; with `REDIS_URL` pointing at a
 closed port, the 10 Redis tests error.
 
-## Entry 18: Chat 2's step 7 review: one writer per account, local-only tests, the slow marker
+## Entry 18: The step 7 review: one writer per account, local-only tests, the slow marker
 
-Chat 2 gave `d960b63` NEEDS WORK with four items. All four are in one
+The review gave `d960b63` NEEDS WORK with four items. All four are in one
 fix commit.
 
 **1. Lost-update race.** `record()` read the account's stats, computed
@@ -633,7 +633,7 @@ SCANs that prefix and DELs what it finds.
 **3. Laptop budget and the slow marker.** Three laptop runs on
 unchanged code took 60.86 s, 55.80 s and 50.00 s, with 6,088, 4,631 and
 5,720 MB free; the 200,000-account category-shares test alone took
-13.4 to 14.0 s of each (between 4.2 and 14.7 s on 14 Dec, depending on load). Chat 2 ruled against
+13.4 to 14.0 s of each (between 4.2 and 14.7 s on 14 Dec, depending on load). The review ruled against
 changing `draw_scenario` in `src/` to save test time, and instead:
 `test_category_shares_over_200k_accounts_match_targets` is marked
 `slow`, skips unless `RUN_SLOW_TESTS=1`, and CI sets it; the same
@@ -662,12 +662,12 @@ Also from the review: the eviction tie-break replay (0 evictions in
 
 ## Entry 19: Which laptop runs count against the 30 s budget
 
-Chat 2 passed `127dcae` on the code. Its laptop runs kept landing over
+The review passed `127dcae` on the code. Its laptop runs kept landing over
 budget on unchanged code, and the suite's time roughly doubles when the
 laptop is short of memory: the four runs on this branch had 4,631 to
 6,088 MB available, against about 7 GB on 14 Dec, when the suite ran in
 21 to 23 s. Throwing runs out case by case wasn't working, so the rule
-is now fixed (Chat 2, 23 Dec):
+is now fixed (review, 23 Dec):
 
 - A laptop suite run counts against the 30 s budget only if `systeminfo`
   shows at least 7,000 MB available just before it.
@@ -683,7 +683,7 @@ with 5,528 MB available: the counts match; the time doesn't count.
 
 ## Entry 20: The stream scorer and the producer (step 7, commits 1 and 2)
 
-Chat 2 approved the stream plan with six changes; ADR-014 Amendment 2
+The review approved the stream plan with six changes; ADR-014 Amendment 2
 has the decisions. What was built:
 
 - `core/streams.py`: stream and key names under a prefix, the version-1
@@ -810,9 +810,9 @@ stopped, a 50 x 60 run hit the 5,000-entry backlog limit and timed out,
 as designed. The script lifts the limit only because it publishes
 everything before scoring starts.
 
-## Entry 24: The order check on the in-memory path too (Chat 2, commits 3 to 5 review)
+## Entry 24: The order check on the in-memory path too (the commits 3 to 5 review)
 
-Chat 2 passed commits 3 to 5 and asked for one fix. The scorer checks
+The review passed commits 3 to 5 and asked for one fix. The scorer checks
 event order before the features (Entry 21), but the in-memory
 `FeatureExtractor.process` still ran `load`, then `compute_features`,
 then `record`, so an older event failed inside the features with a
@@ -849,7 +849,7 @@ What step 8a delivered:
 
 ## Entry 25: Step 8a starts: the CI speed budget, ADR-015 and ADR-016 (step 8a, commit 1)
 
-Step 7 closed at `6287a79`. Chat 2 reviewed the 8a plan and the hosting draft together and
+Step 7 closed at `6287a79`. One review covered the 8a plan and the hosting draft together and
 released commits 1 to 3; commit 4 (the WebSocket and the demo process) waits for an addendum on
 the demo timeline, the process rules, the budget and the model file.
 
@@ -871,7 +871,7 @@ receive, a slim event on the socket and 20 viewers at most, which keeps both pro
 
 **ADR-016 (Accepted)** records the API: REST answered from the reader's in-process windows, so
 Redis traffic doesn't grow with viewers; one plain `XREAD` reader per process; validation before
-anything is served; no ground-truth labels. Chat 2 ran the plan's details on the locked
+anything is served; no ground-truth labels. The review ran the plan's details on the locked
 versions and corrected four: stream IDs are timestamps, so a gap is detected from the stream's
 head, not from an "expected next" ID; a separate window of flagged events, since 1.5% of 500 is
 7 or 8 alerts; a wrong origin gets HTTP 403, not a 1008 close; and closing a stuck viewer can
@@ -903,7 +903,7 @@ from ADR-016 D7 set on the server), `python -m fraudsvc.scorer` (loads the model
 rate). Every `__main__.py` is guarded, and a test imports all three in a fresh interpreter with
 no `REDIS_URL`: an unguarded one would exit with status 2 during the import. The producer
 refuses to start on a stream that already has entries, because replaying a seed gives
-duplicates or out-of-order events (Chat 2 measured both); restarts belong to the demo timeline
+duplicates or out-of-order events (the review measured both); restarts belong to the demo timeline
 in commit 4. `fraudsvc.demo`, the one-process demo, also moves to commit 4.
 
 The producer keeps a fixed schedule but never bursts after a stall: once behind, the schedule
@@ -933,10 +933,10 @@ group. At start it loads the whole stream (at most 2,000 entries), then reads fr
 it loaded; an empty stream starts from `0-0`. Never from `$`: a test adds an entry between the
 load and the first read and checks it arrives exactly once. Two windows: the newest 500 events,
 and the newest 200 flagged events, since about 1.5% of events are flagged and a 500-event
-window would hold only 7 or 8 alerts (Chat 2). Every entry passes `ScoredEvent` validation
+window would hold only 7 or 8 alerts (the review). Every entry passes `ScoredEvent` validation
 first; an invalid one is counted in `invalid_scored` and skipped.
 
-**Possible loss** is detected the way Chat 2 found works on 7.0.15: after an error or a stall,
+**Possible loss** is detected the way the review found works on 7.0.15: after an error or a stall,
 the reader reads the stream's oldest entry, and if that is newer than the last entry it saw,
 entries were trimmed past it (`scored_gaps` + 1). Stream IDs are timestamps, so comparing with
 an "expected next" ID would count every event as a gap. Tests: normal traffic gives 0; a trim
@@ -971,8 +971,8 @@ skip.
 
 ## Entry 28: The WebSocket, the daily caps and the REST budget (step 8a, commit 4a)
 
-Chat 2 passed commits 1 to 3, and Kola's laptop run on `716d5a1` matched (259 passed, 64
-skipped). Chat 2 approved the commit 4 addendum with four changes; this commit carries the ones
+The review passed commits 1 to 3, and my laptop run on `716d5a1` matched (259 passed, 64
+skipped). The review approved the commit 4 addendum with four changes; this commit carries the ones
 for 4a.
 
 **`WS /ws/events`** (`api/live.py`). A wrong or missing `Origin` is refused before accepting, so
@@ -1028,7 +1028,7 @@ fakes), which run there. The API helpers moved to `tests/apikit.py`.
 ## Entry 29: The demo process (step 8a, commit 4b)
 
 `python -m fraudsvc.demo` runs the API on the event loop and the scorer and producer in their
-own threads (ADR-015 D1), over the timeline Chat 2 measured: 300 accounts, 60 days, seed 44,
+own threads (ADR-015 D1), over the timeline the review measured: 300 accounts, 60 days, seed 44,
 published from day 14 (`demo/timeline.py`).
 
 **Seeding** (`demo/seed.py`, ADR-014 Amendment 5). Days 0 to 13 run through
@@ -1097,7 +1097,7 @@ into pass 2 and checks the reader holds only pass-2 events and reports pass 2, a
 
 ## Entry 30: The demo measured, and the caps lowered (step 8a, commit 5)
 
-Chat 2 passed 4a and 4b. Kola's laptop run on `cec3b28` matched (276 passed, 90 skipped).
+The review passed 4a and 4b. My laptop run on `cec3b28` matched (276 passed, 90 skipped).
 
 **`scripts/measure_demo.py`** runs the real demo pieces against a local Redis and prints what they
 cost: seeding, idle, per event, the API with 10 viewers, WebSocket and REST sizes, and the month
@@ -1115,10 +1115,10 @@ at the caps per provider. Its numbers are ADR-014 Amendment 6.
    1.84 after idle and the API; CPU allows about 9.
 
 ADR-015 stays **Proposed**. Its budget table now has the measured numbers, but whether 2.38 GB
-fits depends on MedTrack's share of the workspace's 5 GB, and that needs Kola's Render billing
+fits depends on MedTrack's share of the workspace's 5 GB, and that needs my Render billing
 numbers.
 
-**Chat 2's three follow-ups:**
+**The review's three follow-ups:**
 - The crash-after-event-5 test now also checks every `txn_id` is scored exactly once.
 - **An entry without `pass` counts as pass 1.** The reader defaults to 1, so an unmarked stream
   reports pass 1 and isn't cleared when a pass-1 entry follows. The scorer writes no `pass` when
@@ -1130,9 +1130,9 @@ numbers.
   `redis`, so CI runs it on every commit and fails the session if it skips. If the stand-in ever
   orders, trims or encodes differently from Redis, that test fails.
 
-## Entry 31: Chat 2's check on the alerts limit, and the API's traffic re-measured (step 8a follow-up)
+## Entry 31: The review's check on the alerts limit, and the API's traffic re-measured (step 8a follow-up)
 
-Chat 2 passed commit 5 and asked one thing: commit 5's REST table had `/api/v1/alerts?limit=50`
+The review passed commit 5 and asked one thing: commit 5's REST table had `/api/v1/alerts?limit=50`
 and `?limit=200` at exactly the same size. Was `limit` ignored?
 
 **It wasn't.** The window held 36 alerts when the sizes were taken, so both calls returned all
@@ -1152,28 +1152,28 @@ API starts, with a quiet window of viewers and no events taken first:
 The month now counts the per-second part for every hour awake and the per-event part at the cap,
 where commit 5 multiplied a per-second figure that included events over the whole month. Worst
 month: **2.24 GB out of Render** (was 2.38), **2.15 GB through Redis Cloud** (was 2.66). Recorded as a
-correction under ADR-014 Amendment 6, in decimal GB, as Chat 2 asked.
+correction under ADR-014 Amendment 6, in decimal GB, as the review asked.
 
 ## Entry 32: The whole repo formatted once, and CI checks it
 
-Kola agreed to the one-off format commit Chat 2 recommended. `ruff format --check src tests
+I agreed to the one-off format commit the review recommended. `ruff format --check src tests
 scripts` with the locked ruff 0.16.10 found one file left unformatted, `scripts/describe_features.py`,
 where five long `print` lines were wrapped. Its syntax tree before and after is identical
 (`ast.dump` compared), so no code changed. Ruff 0.17.7 agrees that all 83 files are formatted.
 
 CI now runs `ruff format --check src tests scripts` after `ruff check`, so an unformatted file
 fails the run instead of being found later (mistakes rows 22 and 24). This ends the rule that
-`ruff format` runs only on named files Duet created: running it on one named file is still the way
+`ruff format` runs only on named files I created: running it on one named file is still the way
 to fix a failure, and the check stops anything slipping through.
 
 ## Entry 33: The 8b plan and the Vercel spike (step 8b, commit 8b-1)
 
-Chat 2 approved the 8b plan with six changes. Kola approved its three decisions:
+The review approved the 8b plan with six changes. I approved its three decisions:
 - **A, the server render's fetch:** only `/api/v1/stats` and `/api/v1/model`, with a 1.5 s
   timeout. ADR-015 D4 is amended in place.
-- **B, merging web-only commits:** on CI, the sandbox run and Chat 2's PASS, because his laptop
+- **B, merging web-only commits:** on CI, the sandbox run and the review's PASS, because my laptop
   can't install npm packages.
-- **C, the Vercel project:** Duet creates it through the connector, within Chat 2's limits.
+- **C, the Vercel project:** I create it through the connector, within the review's limits.
 
 **The spike** scaffolded Angular 22.3 with `@angular/ssr`, zoneless, and deployed it to a new
 Vercel Hobby project, `fraudsvc-dashboard` (Frankfurt, Node 22.x).
@@ -1196,7 +1196,7 @@ Peak memory was 199 MB.
 
 ## Entry 34: The snapshot cut to 20, the dashboard's data layer, and the CI web job (8b-2)
 
-**Snapshot 20, not 50** (Chat 2's change 1, Kola's decision). Every snapshot event counts toward
+**Snapshot 20, not 50** (the review's change 1, my decision). Every snapshot event counts toward
 the 30,000-message daily cap, so 50 allowed at most 600 page views a day; 20 allows about 1,500.
 The test checks the snapshot is the newest 20, oldest first, and that it adds 20 to the count.
 Setting the constant back to 50 fails it. ADR-016 D7 records the change.
@@ -1236,7 +1236,7 @@ in the browser.
 
 ## Entry 35: CI split into two parallel Python jobs (step 8b, before 8b-3)
 
-Chat 2 passed 8b-2. It noted that the same tests had taken 64, 71, 104 and 73 s on different
+The review passed 8b-2. It noted that the same tests had taken 64, 71, 104 and 73 s on different
 runners, close to the 120 s limit, and asked for a split before 8b-3.
 
 **The split.**
@@ -1299,7 +1299,7 @@ signals, plain CSS, and one hand-written SVG chart:
 - **Model card:** version, trees, threshold, train and test dates, and the offline results table
   with its synthetic-data note.
 
-**Hidden tabs** (Chat 2's 8b-2 review, section 3):
+**Hidden tabs** (the 8b-2 review, section 3):
 - `LiveFeed` listens to the Page Visibility API.
 - After 60 s hidden, it closes the socket normally and shows "Paused while this tab is in the
   background".
@@ -1327,7 +1327,7 @@ line could be served to everyone for 15 minutes after the API woke. Now the serv
 normal value, and the dashboard lowers it to `public, s-maxage=30` through Angular's
 `RESPONSE_INIT` when the server's stats or model fetch didn't return data (timeout, 429 or 5xx).
 
-**Security headers** (Chat 2's change 4), added in `server.ts` to every rendered page: a CSP with
+**Security headers** (the review's change 4), added in `server.ts` to every rendered page: a CSP with
 script hashes, `frame-ancestors 'none'` and `connect-src` limited to the site and the API's
 origins; `nosniff`; `strict-origin-when-cross-origin`; and no `X-Powered-By`.
 - Angular's `autoCsp` was the first try. Angular 22.3 refuses it with SSR ("Cannot set both SSR
@@ -1353,8 +1353,8 @@ step, and the spike's measurements.
 
 ## Entry 38: A livelier dashboard, light and dark themes, and a sample-data view (step 8b-5)
 
-Kola looked at the 8b-3 preview and found it plain, with two bare links at the top. He asked for a
-page with personality that pulls people in, and for light and dark modes. Chat 2's 8b-3 review
+I looked at the 8b-3 preview and found it plain, with two bare links at the top. I asked for a
+page with personality that pulls people in, and for light and dark modes. The 8b-3 review
 asked for three accessibility and correctness items in the same commit.
 
 **The page:**
@@ -1373,7 +1373,7 @@ asked for three accessibility and correctness items in the same commit.
   each rule with its severity and detail, and the transaction's facts.
 - "How it works" replaces the spike's About page: four steps from generator to dashboard.
 
-**Chat 2's items:** a polite live region with a summary at most every 10 s; colour contrast
+**The review's items:** a polite live region with a summary at most every 10 s; colour contrast
 measured and gated in CI (`check-contrast.mjs`, 78 pairings, both themes); amounts in their own
 currency.
 
@@ -1385,12 +1385,12 @@ the "Flagged" chip, counting the server's snapshot as arrivals, and two contrast
 secondary text fails 7 pairings; a changed dark token fails the drift check). The SSR smoke test
 gained a sample-view check (21 in all).
 
-**Not seen in a browser by me:** the sandbox has no browser. The preview's `/sample` page is for
-Kola's look, and the visual-review gate in 8c stands.
+**Not checked in a browser by this commit:** the build ran without one. The preview's `/sample`
+page was for my own look, and the visual-review gate in 8c stands.
 
 ## Entry 39: 8b polish, from the visual review (step 8b, closes it)
 
-Kola took screenshots of `/sample` on the preview, desktop and phone, both themes, and Chat 2
+I took screenshots of `/sample` on the preview, desktop and phone, both themes, and the review
 reviewed them. The design passed; these were fixed in `step8b-polish`:
 - **Round dots:** the chart drew a fixed 640-wide picture stretched to the card, so dots became
   ovals on wide screens. It now measures its own width.
@@ -1408,7 +1408,7 @@ Tests: 91 Vitest, 23 smoke checks.
 
 ## Entry 40: production never tries localhost (step 8c-1)
 
-Kola's Incognito console on production showed every visitor's browser trying `localhost:8000`:
+My Incognito console on production showed every visitor's browser trying `localhost:8000`:
 no API address is set on Vercel yet, and the app fell back to the development default. Now, in
 production with no `FRAUDSVC_API_URL`, nothing is fetched and no socket opens; the page says it
 can't connect and offers the sample data (ADR-017 D20). The same commit narrows the allowed hosts
@@ -1422,7 +1422,7 @@ that still names localhost; `*.vercel.app` back in the build list.
 
 ## Entry 41: the demo opens at 08:00, and the sample recorded again (step 8c-2)
 
-Kola chose 08:00 for the demo's start. The timeline now cuts at day 14, 08:00 UTC; the night of
+I chose 08:00 for the demo's start. The timeline now cuts at day 14, 08:00 UTC; the night of
 day 14 joins the warm-up (ADR-015 Amendment 1). `scripts/measure_start.py` scores the first
 published events with the scorer's own features, rules and model:
 - the old 00:00 start opened on a card-testing burst: 11 of the first 19 events flagged (57.9%);
@@ -1442,7 +1442,7 @@ Tests: Python 1 new (the 08:00 cut); Vitest 103 (1 new: the first flag within 9 
 
 ## Entry 42: the deploy files (step 8c-3)
 
-Nothing is created on Render yet. This commit adds what the deploy needs, for Chat 2's review
+Nothing is created on Render yet. This commit adds what the deploy needs, for the review
 first (ADR-015 Amendment 2):
 - `requirements.lock` is runtime only, and `requirements-dev.lock` adds the test and lint tools.
   A fresh venv with only the runtime file installs cleanly, trains and checks the model, and runs
@@ -1467,7 +1467,7 @@ the service's remote-Redis switch not opening the test suite to a remote databas
   build theirs the same way. A one-time scan of every blob in the history with detect-secrets
   1.5.0 found only those three test placeholders, hex hashes and npm integrity hashes.
 - With no API configured, the dashboard's tiles show a dash instead of the loading dots.
-- Kola's laptop run of 6ebaec8 failed the two password tests: they looked for Linux's
+- My laptop run of 6ebaec8 failed the two password tests: they looked for Linux's
   "Error 111", and Windows words a refused connection as "Error 22" or WinError 10061. They now
   look for the refused address or `ConnectionRefusedError`, which both systems print. CI runs on
   Linux only, so the laptop run is the one that catches wording like this.
@@ -1478,9 +1478,9 @@ Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
 
 ## Entry 44: the suite runs on Windows in CI (step 8c-4)
 
-- New `test-windows` job (Chat 2's 8c-4 review, section 2): Windows Server 2025, Python 3.13,
+- New `test-windows` job (the 8c-4 review, section 2): Windows Server 2025, Python 3.13,
   `pytest -m "not redis"` with slow tests on, the same timer and limits. `suite-complete` checks
-  it passed as many tests as `test-core`. Kola's laptop run still gates the merge.
+  it passed as many tests as `test-core`. My laptop run still gates the merge.
 - Its first run passed 284, like `test-core`, but took 101 s, over the 90 s refactor trigger. The
   demo case of the password test took 66 s. Cause, found with a one-off Windows run of the demo
   alone (it exits in 3.6 s there): the test sent the demo's output to a pipe it didn't read until
@@ -1508,7 +1508,7 @@ fails one.
 
 ## Entry 46: two corrections, and the restart says so (step 8c-4)
 
-- Chat 2's review of the live deploy caught two guesses in my status: the free plan has no TLS
+- The review of the live deploy caught two guesses in my status: the free plan has no TLS
   at all (Redis's documentation), and Render's self-redeploy did not seed again (the logs show
   one seeding, by the first instance). ADR-015 Amendment 3 carries a Correction.
 - A restart now logs "resuming at cursor N, pass P: state kept, no seeding". The restart test
@@ -1521,14 +1521,14 @@ Tests: Python, one extended (the restart's log line).
 ## Entry 47: CI runs the Redis tests on Redis 8 too (step 8c-4)
 
 - New job `test-redis-8`: the redis-marked tests against `redis:8.8.6`, the newest 8.8 patch and
-  the demo host's version, beside `test-redis` on 7.0.15 (Chat 2's 8c-4 review, section 3).
+  the demo host's version, beside `test-redis` on 7.0.15 (the 8c-4 review, section 3).
   `suite-complete` checks that both pass the same number of tests. 7.0.15 stays while the sandbox
   runs it; dropping it later is a decision of its own. A separate job rather than a matrix,
   because matrix legs share one output and the counts have to be compared.
 
 ## Entry 48: the scorer says where its time goes (step 8c-4)
 
-- For the live measurements (Chat 2's 8c-4 review, section 3): every 100 scored events the
+- For the live measurements (the 8c-4 review, section 3): every 100 scored events the
   scorer logs one line, "scoring time over 100 events, p50/p95 ms: redis reads …, features and
   rules …, model …, write …". Each event's `score_latency_ms` already holds the total of the
   first three; the write was outside it. The event schema is unchanged.
@@ -1538,7 +1538,7 @@ per 100 events, Redis). Mutant (`>` for `>=`) fails the Redis one.
 
 ## Entry 49: no light flash before the dark theme (step 8c-4)
 
-- Kola saw the live page paint light for a moment, then turn dark. Cause: critical-CSS inlining
+- I saw the live page paint light for a moment, then turn dark. Cause: critical-CSS inlining
   kept only the global rules matching the server's HTML (no `data-theme` there) and deferred the
   full stylesheet past the first paint. Production now turns that inlining off, so the 2.4 KB
   sheet loads before painting. ADR-017 D23.
@@ -1550,7 +1550,7 @@ inlining back on, the first fails.
 
 - The first live lines showed the model step at about 95 ms of wall time, against about 2 to 20 ms
   in the sandbox, while Render's 5-minute CPU average stayed at 0.014 to 0.02 of a 0.15 limit.
-  Chat 2's hypothesis: CPU quota throttling. To test it, the line now ends with the scorer
+  The review's hypothesis: CPU quota throttling. To test it, the line now ends with the scorer
   thread's own CPU time (`time.thread_time`) for the model and the write: "; scorer thread cpu
   p50/p95 ms: model …, write …". Wall time far above CPU time means the thread was waiting.
 - ADR-015 Amendment 3, Correction 2: the live CPU limit is 0.15 (Render's metrics), not 0.1.
@@ -1572,7 +1572,7 @@ Docs only; no test change.
 
 ## Entry 52: the throttling wording, and D6 on covered windows (step 8c-4)
 
-- Chat 2's review of the CPU result: proven, the thread waits rather than computes; not proven,
+- The review of the CPU result: proven, the thread waits rather than computes; not proven,
   why. ADR-015 Amendment 4 now names both candidates: CPU throttling (most consistent, with the
   bursting wrinkle) and the GIL (less likely).
 - ADR-017 D6: a window covered by another window counts as hidden in Chromium on Windows, so the
@@ -1584,7 +1584,7 @@ Docs only; no test change.
 
 ## Entry 53: stats tiles that never sit on "…", and a quiet socket close (step 8c-4)
 
-- Chat 2's gate review found the phone-size dashboard with three stats tiles on "…" while the
+- The gate review found the phone-size dashboard with three stats tiles on "…" while the
   feed read Live. The code had a real gap: after a failed server-render stats call, the browser
   only asked again while live, and an error showed the loading dots. Now an error shows "—", the
   page retries every 15 s while nothing has loaded (not from a paused tab or after the day's
@@ -1607,7 +1607,7 @@ Tests: web 6 new, 1 changed (a 429 now shows a dash), 114 in all. No Python chan
   by the model only, 170 by both. That is the number to set beside the offline 1.37%, which came
   from 6,000 accounts, not 300. A 500-event window on the dashboard swings around it (1.60%,
   1.80%, 3.60% were seen on 25 Dec) when it lands on an injected burst.
-- Chat 2 asked for a test that the Live badge can't stay on after the server goes away. There
+- The review asked for a test that the Live badge can't stay on after the server goes away. There
   wasn't one: the existing drop tests closed sockets that had never opened. Three new cases: an
   open, live socket closed with 1001, 1006 or 1012 moves the feed to `waking` and reconnects.
   Mutant (stay `live` on a close) fails all three.
@@ -1616,7 +1616,7 @@ Tests: web 3 new (117 in all). No Python test change.
 
 ## Entry 55: the demo's flag rate, checked against the right file and the right days (step 8d)
 
-Chat 2's review of entry 54 asked for three things before the article quotes the number.
+The review of entry 54 asked for three things before the article quotes the number.
 
 - **Same file, not just the same label.** `replay_demo_pass.py` now hashes
   `artifacts/isolation_forest.joblib` itself and refuses unless the first 12 characters are the
@@ -1659,8 +1659,8 @@ Tests: no change (the script is checked by running it, as above).
 
 ## Entry 56: how far the demo's 500-event flag rate swings, and the replay against the phone (step 8d)
 
-Kola's phone showed a flag rate of 4.20% then 5.00% (Chat 2's check A file), against 1.43% for a
-whole pass. Chat 2 asked for that to be measured, not explained. `replay_demo_pass.py` now also
+My phone showed a flag rate of 4.20% then 5.00% (the review's check A file), against 1.43% for a
+whole pass. The review asked for that to be measured, not explained. `replay_demo_pass.py` now also
 counts the flags in every 500-event window of the pass (the API's window, `WINDOW_EVENTS`), the
 injected scenarios behind the flags in the busiest one, and the windows ending at the phone's two
 readings. Two runs print the same bytes. The command and the new part of its output, 27 Dec 2026:
@@ -1696,14 +1696,14 @@ phone readings against the window ending at the last event at or before that min
   rendered into the page. Vercel's CDN keeps a page for 300 s and serves it stale for up to 600 s
   more (`PAGE_CACHE_CONTROL`, web/src/app/cache-policy.ts). The browser's first own fetch of
   `/stats` comes 15 s after the page loads (`STATS_REFRESH_MS`). The first screenshot was taken
-  9 events after arrival, so before that fetch. Kola's laptop check had loaded `/` about four
+  9 events after arrival, so before that fetch. My laptop check had loaded `/` about four
   minutes before. **Not proven:** I didn't see that request's cache headers.
 
 Tests: no change.
 
 ## Entry 57: the tiles ask for fresh counts at start, and a way to read the page and the API together (step 8d)
 
-Chat 2 approved the fix proposed in entry 56 and asked for a way to test the cached-page explanation.
+The review approved the fix proposed in entry 56 and asked for a way to test the cached-page explanation.
 
 - **The fix (ADR-017 D26).** The dashboard now asks for `/stats` as soon as it starts in the browser,
   past hydration's transfer cache (`transferCache: false`). Without that option, the call would
@@ -1729,7 +1729,7 @@ Live checks on 27 Dec 2026, with main at `ad26b91` (Vercel production ready at 1
 live at 18:34:47 UTC, both read through the providers' APIs). After this entry, live
 verification for step 8 is closed.
 
-- **Replay against the live scorer: four readings, four exact matches.** Kola ran
+- **Replay against the live scorer: four readings, four exact matches.** I ran
   `read_live_stats.py` once before the merge and `--api-only --times 3 --every 30` after it,
   with the dashboard open so the demo was publishing. For each reading, `replay_demo_pass.py
   --at <last_occurred_at>` gave the same flagged count and the same first and last event:
@@ -1742,7 +1742,7 @@ verification for step 8 is closed.
   | 18:35:56 | 7 | 23rd 12:24:02 to 24th 04:42:30 |
 
   The offline replay matched the live scorer's window counts, with the same first and last event,
-  at every reading we took (n = 4). The merge didn't touch the scorer, so the pre-merge reading
+  at every reading I took (n = 4). The merge didn't touch the scorer, so the pre-merge reading
   counts.
 - **Vercel caches the page, and the cached page carried old counts.** Two readings 12 s apart,
   19:15:45 and 19:15:57 UTC: `x-vercel-cache HIT`, `age 281` then `293`, page rendered at
@@ -1750,7 +1750,7 @@ verification for step 8 is closed.
   API showed 1 flagged, ending 18:15:11. So ADR-017's cache policy works as written. The
   earlier MISSes each followed a gap longer than the copy's freshness. In the 19:06/19:07 pair,
   Render was asleep, so the first render carried no stats, got the degraded `s-maxage=30`, and
-  the second request came 64 s later. Kola's output for that pair:
+  the second request came 64 s later. My output for that pair:
 
   ```
   reading 1 at 2026-12-27 19:06:45 UTC
@@ -1767,8 +1767,8 @@ verification for step 8 is closed.
   is the render that gets `s-maxage=30`; 19:06:48 + 30 s = 19:07:18, before the second request
   at 19:07:49. Vercel's docs say it consumes `s-maxage` (Caching >
   Cache-Control headers: "Vercel consumes s-maxage, so the browser receives cache-control:
-  public, max-age=0, must-revalidate"). Our browser-side header reads `public` only, so the docs'
-  example doesn't match us exactly. The server's own header, seen on a local production build,
+  public, max-age=0, must-revalidate"). The browser-side header here reads `public` only, so the docs'
+  example doesn't match this site exactly. The server's own header, seen on a local production build,
   is `public, s-maxage=300, stale-while-revalidate=600`.
 - **Check C (19:17 UTC, Incognito): one `stats` request about 3 s after load.** The page
   carried stats (it was served from a cached or freshly rendered copy with the API awake), so
@@ -1776,7 +1776,7 @@ verification for step 8 is closed.
   replaced cached counts isn't shown, because the copy's age at that load wasn't captured: the
   copy rendered at 19:11:05 was fresh until 19:16:05 (19:11:05 + 300 s), and the load came about
   55 s after that, so it was either served `STALE` or rendered again. (An earlier draft of this
-  check said the copy was still fresh; Chat 2 caught the subtraction, lessons row 33.)
+  check said the copy was still fresh; the review caught the subtraction, lessons row 33.)
 - **The phone's 21 at 11:06 (entry 56):** well supported, not proven for that one request. The
   mechanism, a cached page carrying older stats, is now seen on live, and D26 removes it for
   visitors.

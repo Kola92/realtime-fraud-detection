@@ -1,6 +1,6 @@
 """The Redis URL's password never comes back out (8c plan review, change 4).
 
-Kola pastes REDIS_URL into Render, and Render's logs are read by people and tools; the URL
+I paste REDIS_URL into Render, and Render's logs are read by people and tools; the URL
 carries the database password. Unmarked: needs no Redis, runs on the laptop and in test-core.
 """
 

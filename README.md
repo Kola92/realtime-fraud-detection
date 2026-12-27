@@ -70,7 +70,7 @@ entries 55 to 58):
 | Flag rate over the evaluation's test days | **1.22%** (170 of 13,901), against 1.37% offline, with the same model file and threshold. The demo has 300 accounts (seed 44); the evaluation had 6,000 (seed 42) |
 | Flag rate over one whole demo pass | 1.43% (457 of 31,985) |
 | Flags in a 500-event window, across the pass | median 5 (1.00%), 95th percentile 19 (3.80%), maximum 26 (5.20%); each spike is one injected burst |
-| Replay against the live scorer | The offline replay matched the live scorer's window counts, with the same first and last event, at every reading we took (n = 4). Check one yourself: `python scripts/read_live_stats.py --api-only`, then `python scripts/replay_demo_pass.py --at <last_occurred_at>` |
+| Replay against the live scorer | The offline replay matched the live scorer's window counts, with the same first and last event, at every reading I took (n = 4). Check one yourself: `python scripts/read_live_stats.py --api-only`, then `python scripts/replay_demo_pass.py --at <last_occurred_at>` |
 
 **Live costs and timing** (Render free instance, 0.15 CPU; ADR-015 Amendment 4, 25 Dec 2026):
 

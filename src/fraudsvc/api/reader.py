@@ -59,7 +59,7 @@ class ScoredReader:
         self.scored_gaps = 0
         self.healthy = False
         self.listeners: list[Callable[[str, ScoredEvent, int], None]] = []
-        # The demo's pass through its timeline (Chat 2, 3B). An entry without a `pass` field
+        # The demo's pass through its timeline (review, 3B). An entry without a `pass` field
         # (the plain producer, or entries written before the field existed) counts as pass 1.
         self.pass_number = DEFAULT_PASS
 

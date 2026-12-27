@@ -6,7 +6,7 @@ Redis (ADR-014 D1):
 - REDIS_URL set: the session fails if any `redis` test was skipped, so a green run with
   REDIS_URL set means every Redis test really ran.
 
-Local only (Chat 2, step 7 review): the Redis tests write and delete keys, so REDIS_URL must name
+Local only (the step 7 review): the Redis tests write and delete keys, so REDIS_URL must name
 this machine (localhost, 127.0.0.1 or ::1; CI reaches its service container at 127.0.0.1). Any
 other host stops the session before a test runs, unless FRAUDSVC_ALLOW_REMOTE_REDIS_TESTS=1.
 

@@ -14,7 +14,7 @@ One writer per account is the rule, and this module is where it is enforced:
 The dedupe mark covers a genuine duplicate from the producer. A crash before EXEC leaves nothing
 written, so redelivery redoes the step; after EXEC the entry is already acked.
 
-Dead letters (Chat 2, change D). A message that can never be scored goes straight to txn.dead:
+Dead letters (review, change D). A message that can never be scored goes straight to txn.dead:
 not a valid event, an unknown account, or out of event-time order. Any other failure is counted
 in fail:{txn_id} and retried at once; on its third counted failure it goes to txn.dead. The
 counter lives in Redis, so a crash between tries doesn't reset it. The stop-the-scorer errors (a lost lease, a second writer,
@@ -56,7 +56,7 @@ from fraudsvc.core.streams import (
 from fraudsvc.scorer.lease import BLOCK_MS, RENEW_EVERY_MS, Lease, LeaseLostError
 
 CONSUMER_NAME = "scorer-1"  # fixed, so a restarted scorer finds its own pending entries
-DEDUPE_TTL_S = 3_600  # provisional until the step 7 measurement (Chat 2, change B)
+DEDUPE_TTL_S = 3_600  # provisional until the step 7 measurement (review, change B)
 BATCH = 10
 MAX_FAILURES = 3  # counted processing failures before a message is dead-lettered
 FAIL_TTL_S = 86_400
@@ -69,7 +69,7 @@ log = logging.getLogger(__name__)
 # measurements): Redis reads, features and rules, the model, and the write. The total is already
 # in each event's score_latency_ms; this splits it without changing the event's schema.
 # The model and the write also get the scorer thread's own CPU time (time.thread_time), so wall
-# time well above CPU time shows the thread waiting, for example on a CPU quota (Chat 2, 8c-4).
+# time well above CPU time shows the thread waiting, for example on a CPU quota (review, 8c-4).
 TIMING_EVERY = 100
 TIMING_PARTS = ("redis reads", "features and rules", "model", "write")
 CPU_PARTS = ("model", "write")
@@ -359,7 +359,7 @@ class Scorer:
             )
             out = {"v": SCHEMA_VERSION, "payload": scored.model_dump_json()}
             pass_number = fields.get(b"pass", fields.get("pass"))
-            if pass_number is not None:  # the demo's pass through its timeline (Chat 2, 3B)
+            if pass_number is not None:  # the demo's pass through its timeline (review, 3B)
                 out["pass"] = _text(pass_number)
             pipe.xadd(names.scored, out, maxlen=MAXLEN_SCORED, approximate=True)
             pipe.set(dedupe_key, "1", ex=self._config.dedupe_ttl_s)

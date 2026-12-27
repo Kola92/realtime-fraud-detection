@@ -51,7 +51,7 @@ def score_sha256(scores: np.ndarray) -> str:
 
 
 def peak_memory() -> str:
-    """Peak resident memory where the platform reports it. Windows needs a tool we don't have
+    """Peak resident memory where the platform reports it. Windows needs a tool I don't have
     (no psutil), so there the answer is plainly 'not measured'."""
     try:
         import resource

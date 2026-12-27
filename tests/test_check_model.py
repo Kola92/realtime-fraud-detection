@@ -1,4 +1,4 @@
-"""scripts/check_model.py fails a build whose model isn't the evaluated one (Chat 2, 2D).
+"""scripts/check_model.py fails a build whose model isn't the evaluated one (review, 2D).
 
 Unmarked: runs on the laptop too.
 """

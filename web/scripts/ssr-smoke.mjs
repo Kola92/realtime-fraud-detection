@@ -120,7 +120,7 @@ try {
     res.status === 200 && html.includes('ng-server-context="ssr"'),
   );
   check('healthy: the stats are in the HTML', html.includes('>480<') && html.includes('200 trees'));
-  // Theme flash (8c-4, Kola on the live site): critical-CSS inlining kept only rules matching the
+  // Theme flash (8c-4, seen on the live site): critical-CSS inlining kept only rules matching the
   // server's DOM, which has no data-theme, and loaded the full sheet after first paint, so a saved
   // dark choice painted light first. The global sheet must block rendering, and carry the dark rules.
   const sheets = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*>/g)].map(([tag]) => tag);
@@ -248,7 +248,7 @@ try {
   api.close();
 }
 
-// 7. Production with no FRAUDSVC_API_URL (8c-1, Chat 2's console note): the page says it can't
+// 7. Production with no FRAUDSVC_API_URL (8c-1, the review's console note): the page says it can't
 // connect, offers the sample, and nothing tries localhost, from the server or in the CSP. A
 // listener on port 8000, the old fallback, counts any request that still goes there.
 const PROD_PORT = SSR_PORT + 2;
