@@ -2046,6 +2046,24 @@ from spending the day's caps, and which headers protect a page that shows text f
   `onopen`, so nothing is handled after the page goes and no warning is logged. A socket that never
   opens just fails, as before. One new test; a mutant that closes at once fails it. The brief
   connection this leaves only marks the demo active if the API's 30 s refresh lands inside it.
+- **D26. The browser asks for the stats once as soon as the page starts** (step 8d, Chat 2's
+  review of 83fa7d5). The page the CDN hands out can be up to 15 minutes old (`s-maxage=300,
+  stale-while-revalidate=600`), and its tiles showed that render's counts until the first 15 s
+  refresh: on 27 Dec Kola's phone showed 21 flagged where the API's window most likely held 25.
+  Now `afterNextRender` makes one `/stats` call straight away, with `transferCache: false`, since
+  hydration's transfer cache answers a plain call with the render's own copy until the app is
+  stable (Angular 22.3, `canUseOrCacheRequest` in `@angular/common/http`). The 15 s refresh, the
+  retries while nothing has loaded and the server-rendered first paint stay as they were. Going
+  live before that first ask no longer asks too, so the start makes one call, not two.
+  - **Costs:** one more `/stats` call per visit, about 1 KB gzipped, against the 15 MB daily REST
+    cap.
+  - **Buys:** the CDN still saves Render the page renders, but no tile shows cached counts for
+    longer than one request takes. If Render is asleep, the call goes down the existing waking path.
+  - **Not done:** shortening the cache time. That would put more renders on the 0.15 CPU instance,
+    which is what this ADR's cache policy protects.
+  - **Tests:** 4 dashboard and 1 API client. Mutants: without the start-up ask, 3 fail; with the
+    old ask on going live, the "exactly once" test fails; with `transferCache` dropped, the API
+    client test fails.
 
 **Effect on preview deployments:** previews load Vercel's toolbar script from `vercel.live`,
 which the CSP blocks, so the toolbar and its comments don't show on previews. Nothing else

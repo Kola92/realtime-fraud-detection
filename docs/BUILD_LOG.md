@@ -1700,3 +1700,25 @@ phone readings against the window ending at the last event at or before that min
   minutes before. **Not proven:** I didn't see that request's cache headers.
 
 Tests: no change.
+
+## Entry 57: the tiles ask for fresh counts at start, and a way to read the page and the API together (step 8d)
+
+Chat 2 approved the fix proposed in entry 56 and asked for a way to test the cached-page explanation.
+
+- **The fix (ADR-017 D26).** The dashboard now asks for `/stats` as soon as it starts in the browser,
+  past hydration's transfer cache (`transferCache: false`). Without that option, the call would
+  get the server render's copy back: Angular serves cached responses until the app is stable. The
+  tiles still paint from the server render first, and the 15 s refresh is unchanged. Web tests:
+  5 new, 122 in all. Mutants are listed in D26.
+- **`scripts/read_live_stats.py`.** Standard library only. It fetches the dashboard page and the
+  API's `/api/v1/stats` at the same moment, then prints the page's cache headers (`x-vercel-cache`,
+  `age`), the stats the render put in the page (the `/api/v1/stats` entry in `ng-state`), and the
+  API's own stats. With `--api-only --times 3 --every 30`, it takes three API readings for the
+  replay comparison. Two Python tests check the page parsing on the shape a production build
+  renders. With no network, nothing else runs.
+- **`replay_demo_pass.py --at TIME`** prints the replay's window ending at the last event at or
+  before that time, with its first and last event times. So an API reading can be matched on its
+  `first_occurred_at` and `last_occurred_at` as well as on its count. The default output is unchanged
+  byte for byte (checked with `cmp`).
+
+Python tests: 2 new. Without Redis: 288 passed, 95 skipped. With Redis and slow tests: 383 passed.

@@ -56,6 +56,13 @@ def file_sha256(path) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--accounts", type=int, default=DEMO_ACCOUNTS)
+    parser.add_argument(
+        "--at",
+        action="append",
+        default=[],
+        help="also print the window ending at the last event at or before this simulated time "
+        "(ISO, e.g. 2026-01-23T11:06:30Z); repeatable",
+    )
     args = parser.parse_args()
 
     sha = file_sha256(DEFAULT_MODEL_DIR / MODEL_FILE)
@@ -106,7 +113,22 @@ def main() -> int:
         model[in_test],
     )
     windows(timeline, rules | model)
+    for at in args.at:
+        window_at(timeline, rules | model, datetime.fromisoformat(at))
     return 0
+
+
+def window_at(timeline, flagged: np.ndarray, at: datetime) -> None:
+    """The window the API would report if its newest event were the last one at or before `at`.
+    Its first and last times can be set against `first_occurred_at` and `last_occurred_at`."""
+    times = [event.occurred_at for event, _ in timeline.live]
+    last = max(i for i, t in enumerate(times) if t <= at)
+    first = last + 1 - WINDOW_EVENTS
+    count = int(flagged[first : last + 1].sum())
+    print(
+        f"window at {at:%Y-%m-%d %H:%M:%S} UTC: {count} of {WINDOW_EVENTS} flagged, events "
+        f"{times[first]:%Y-%m-%d %H:%M:%S} to {times[last]:%Y-%m-%d %H:%M:%S} UTC"
+    )
 
 
 def windows(timeline, flagged: np.ndarray) -> None:

@@ -259,6 +259,35 @@ describe('Dashboard', () => {
       expect(t.api.stats.mock.calls.length).toBe(before);
     });
 
+    it("asks once at start, so a cached page's old counts give way before the 15 s tick", async () => {
+      const t = setup(); // the server render's stats: 480 events
+      t.api.stats.mockReturnValue(of({ kind: 'ok' as const, value: LATER }));
+      await render(t);
+      const tiles = [...t.el.querySelectorAll('.tile .value')].map(text);
+      expect(tiles.slice(0, 3)).toEqual(['44', '1', '2.27%']);
+      expect(t.api.stats).toHaveBeenLastCalledWith(true); // past the transfer cache
+    });
+
+    for (const status of ['live', 'connecting'] as const) {
+      it(`asks exactly once at start with no stats from the server, feed ${status}`, async () => {
+        const t = setup({ stats: { kind: 'failed', status: 503 }, status });
+        await render(t);
+        const fresh = t.api.stats.mock.calls.filter((c) => (c as unknown[])[0] === true);
+        expect(fresh.length).toBe(1);
+        expect(t.api.stats.mock.calls.length).toBe(2); // the render's own call, then the ask
+      });
+    }
+
+    it('makes no start-up ask with no API, on the sample page or on the server', async () => {
+      for (const opts of [{ noApi: true }, { sample: true }, { platform: 'server' }]) {
+        TestBed.resetTestingModule();
+        const t = setup(opts);
+        await render(t);
+        const fresh = t.api.stats.mock.calls.filter((c) => (c as unknown[])[0] === true);
+        expect(fresh.length, JSON.stringify(opts)).toBe(0);
+      }
+    });
+
     it('starts no refresh with no API, on the sample page or on the server', async () => {
       for (const opts of [{ noApi: true }, { sample: true }, { platform: 'server' }]) {
         TestBed.resetTestingModule();

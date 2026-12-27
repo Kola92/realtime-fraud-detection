@@ -18,8 +18,10 @@ export class ApiClient {
   private readonly base = inject(ApiConfig).httpUrl;
   private readonly onServer = isPlatformServer(inject(PLATFORM_ID));
 
-  stats(): Observable<Result<Stats>> {
-    return this.get<Stats>('/api/v1/stats');
+  /** `fresh` skips the copy the server render handed over, so the answer is the API's own
+   * newest counts even while hydration's transfer cache is still serving (ADR-017 D26). */
+  stats(fresh = false): Observable<Result<Stats>> {
+    return this.get<Stats>('/api/v1/stats', fresh);
   }
 
   model(): Observable<Result<ModelInfo>> {
@@ -34,12 +36,15 @@ export class ApiClient {
     return this.get<Alerts>(`/api/v1/alerts?limit=${ALERTS_LIMIT}`);
   }
 
-  private get<T>(path: string): Observable<Result<T>> {
+  private get<T>(path: string, fresh = false): Observable<Result<T>> {
     if (this.base === null) {
       // No API in production (8c-1): answer without a request, so nothing tries localhost.
       return of({ kind: 'failed', status: 0 } as const);
     }
-    return this.http.get<T>(this.base + path).pipe(
+    const request = fresh
+      ? this.http.get<T>(this.base + path, { transferCache: false })
+      : this.http.get<T>(this.base + path);
+    return request.pipe(
       timeout(this.onServer ? SERVER_TIMEOUT_MS : BROWSER_TIMEOUT_MS),
       map((value): Result<T> => ({ kind: 'ok', value })),
       catchError((error: unknown) => {

@@ -41,6 +41,20 @@ describe('ApiClient', () => {
     expect(await result).toEqual({ kind: 'ok', value: { window_events: 3 } });
   });
 
+  it('asks past the transfer cache only for fresh stats (ADR-017 D26)', async () => {
+    const { api, http } = setup();
+    const cached = firstValueFrom(api.stats());
+    const plain = http.expectOne('http://localhost:8000/api/v1/stats');
+    expect(plain.request.transferCache).toBeUndefined();
+    plain.flush({ window_events: 1 });
+    await cached;
+    const fresh = firstValueFrom(api.stats(true));
+    const req = http.expectOne('http://localhost:8000/api/v1/stats');
+    expect(req.request.transferCache).toBe(false);
+    req.flush({ window_events: 2 });
+    expect(await fresh).toEqual({ kind: 'ok', value: { window_events: 2 } });
+  });
+
   it.each([
     [429, 'paused'],
     [503, 'waking'],

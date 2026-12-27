@@ -92,6 +92,8 @@ export class Dashboard {
   private readonly freshStats = signal<Stats | null>(null);
   /** The newest answer to a browser refresh, loaded or not; null until the first refresh. */
   private readonly lastRefresh = signal<Result<Stats> | null>(null);
+  /** Set when the browser makes its start-up ask; never on the server, the sample page or with no API. */
+  private askedAtStart = false;
   private readonly clock = inject(FEED_CLOCK);
   readonly model = toSignal(this.api.model(), { initialValue: null });
   // Browser only (decision A): the server never asks for alerts.
@@ -235,6 +237,10 @@ export class Dashboard {
       this.feed.connect();
       this.announcer.start(this.feed.events, () => this.feed.status() === 'live');
       if (this.browser && !this.sample && !this.noApi) {
+        // The page may be a CDN copy up to 15 minutes old, with that render's stats inside, so
+        // ask the API once at start rather than show them until the first tick (ADR-017 D26).
+        this.askedAtStart = true;
+        this.fetchStats(true);
         statsTimer = this.clock.setInterval(() => this.refreshStats(), STATS_REFRESH_MS);
       }
     });
@@ -282,7 +288,8 @@ export class Dashboard {
     let wasLive = false;
     effect(() => {
       const live = this.feed.status() === 'live';
-      if (live && !wasLive && this.browser && !this.sample && !this.noApi) {
+      // Before the start-up ask (`askedAtStart`), going live needs no ask of its own: that ask covers it.
+      if (live && !wasLive && this.askedAtStart) {
         if (untracked(() => this.statsValue()) === null) {
           untracked(() => this.refreshStats());
         }
@@ -316,7 +323,11 @@ export class Dashboard {
     if (status !== 'live' && (loaded || NO_STATS_RETRY.has(status))) {
       return;
     }
-    this.api.stats().subscribe((result) => {
+    this.fetchStats(false);
+  }
+
+  private fetchStats(fresh: boolean): void {
+    this.api.stats(fresh).subscribe((result) => {
       this.lastRefresh.set(result);
       if (result.kind === 'ok') {
         this.freshStats.set(result.value);
