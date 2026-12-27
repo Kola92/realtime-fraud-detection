@@ -229,6 +229,33 @@ try {
     res.headers.get('cache-control') === NORMAL && !!res.headers.get('content-security-policy'),
   );
 
+  // 4b. The icons: the tab icon is the shield, not Angular's stock favicon.ico (15,086 bytes,
+  // sha256 f9102be8...), and the phone home-screen icon is a PNG the page points to.
+  const STOCK_ICO = 'f9102be80297c0529207607be5277b4f90bca89d65988fa1771b91c7894e815f';
+  const ico = Buffer.from(
+    await (await fetch(`http://localhost:${SSR_PORT}/favicon.ico`)).arrayBuffer(),
+  );
+  check(
+    "icons: favicon.ico is an .ico and isn't Angular's stock file",
+    ico.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0])) &&
+      createHash('sha256').update(ico).digest('hex') !== STOCK_ICO,
+    `${ico.length} bytes`,
+  );
+  const touch = await fetch(`http://localhost:${SSR_PORT}/apple-touch-icon.png`);
+  const png = Buffer.from(await touch.arrayBuffer());
+  check(
+    'icons: apple-touch-icon.png is served as a PNG',
+    touch.status === 200 && png.subarray(1, 4).toString() === 'PNG',
+    `${touch.status}, ${png.length} bytes`,
+  );
+  ({ html } = await get('/about'));
+  check(
+    'icons: the page links the .ico, the SVG and the phone icon',
+    html.includes('href="favicon.ico"') &&
+      html.includes('href="favicon.svg"') &&
+      html.includes('rel="apple-touch-icon"'),
+  );
+
   // 5. The sample-data view renders the recorded stats on the server, labelled, with no API.
   ({ res, html } = await get('/sample'));
   check(
