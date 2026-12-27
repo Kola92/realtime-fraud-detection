@@ -1543,7 +1543,7 @@ live outside the repo:
   ADR-014 D4's no-TLS trade-off and its mitigations stand. I typed the URL into Render's form
   only.
 - **Render:** Blueprint `fraudsvc`, service `fraudsvc-api`, free, Frankfurt,
-  `https://fraudsvc-api.onrender.com`. First deploy of `8e3011e`: 2 min 52 s from start to live,
+  `https://fraudsvc-api.onrender.com`. First deploy of `39b15d8`: 2 min 52 s from start to live,
   model training and `check_model.py` included. Seeding took 52.3 s (300 accounts, 9,833 warm-up
   events, 2,580 commands). The logs name the database host and port, never the password.
 - **`FRAUDSVC_API_URL` on Vercel is set for Production only** (the 8c-3 review). Previews keep
@@ -1554,12 +1554,12 @@ live outside the repo:
   build step, redeploy, then set it back to the same command.
 - **Render redeployed once by itself** when that Vercel production deploy finished (trigger
   `new_commit`, same commit), probably because Vercel's GitHub check made `checksPass` fire again.
-  It cost one restart and no seeding (Correction below). Watched on the next commit, `f68e8f1`:
+  It cost one restart and no seeding (Correction below). Watched on the next commit, `44cfd34`:
   Vercel's status landed at 13:00:47 UTC, CI finished at 13:02:20, and Render deployed once, at
   13:02:22. The second deploy happens only when a Vercel check lands after Render has deployed the
-  commit, which a normal merge doesn't do (on `8e3011e` it was the manual redeploy above). So
+  commit, which a normal merge doesn't do (on `39b15d8` it was the manual redeploy above). So
   `checksPass` stays; if a normal merge ever deploys twice, switch to `commit`. The restart after
-  `f68e8f1` also seeded nothing, and `/ready` reported the scorer ready.
+  `44cfd34` also seeded nothing, and `/ready` reported the scorer ready.
 - **Correction (25 Dec, from the review of this amendment):** the first version said TLS
   "waits for its own commit" and that the self-redeploy cost "one seeding". Both were guesses, and
   both were wrong. The free plan has no TLS at all. The logs show one seeding only, at 12:24:42 UTC
@@ -1586,9 +1586,9 @@ with no source wasn't measured.
 | Redis read step (decode, WATCH, lease GET, dedupe EXISTS, profile and state reads) | p50 4.4 to 6.4 ms, p95 7.1 to 11.3 ms | scorer log, all 18 windows, 14:12:17 to 15:38:43 |
 | Features and rules | 0.1 / 0.1 ms | all 18 windows |
 | Model, wall time | p50 15.9 to 101.0 ms, p95 54.8 to 110.5 ms | all 18 windows |
-| Model, scorer thread CPU | p50 15.5 to 17.9 ms, p95 21.0 to 22.8 ms | scorer log, the 8 windows since `8bf201b`, 15:13:18 to 15:38:43 |
+| Model, scorer thread CPU | p50 15.5 to 17.9 ms, p95 21.0 to 22.8 ms | scorer log, the 8 windows since `e6771a2`, 15:13:18 to 15:38:43 |
 | Write (`EXEC` and its round trip), wall time | p50 1.3 to 2.1 ms, p95 3.5 to 84.3 ms | all 18 windows |
-| Write, scorer thread CPU | p50 0.5 ms, p95 0.6 to 0.7 ms | the 8 windows since `8bf201b` |
+| Write, scorer thread CPU | p50 0.5 ms, p95 0.6 to 0.7 ms | the 8 windows since `e6771a2` |
 | Dashboard tile | median 20.5 to 107.2 ms, p99 108.2 to 198.7 ms | my screenshots 14:20 and 14:58; my browser 15:30 to 15:38 |
 | CPU, whole process | 1-minute peaks 0.0117 to 0.0263 cores while watched, 0.0020 to 0.0031 at rest; 5-minute averages 0.0055 to 0.0205; limit 0.15 | Render metrics, 14:15 to 14:25 and 15:25 to 15:39 |
 | Memory, whole process | 225 to 231 MB steady, 258.6 MB just after a start; limit 512 MB | Render metrics, instances `l7dzw`, `4wdtp`, `fjk9l` |
@@ -1599,8 +1599,8 @@ with no source wasn't measured.
 | Redis evictions | 0 | same graphs |
 | Redis server-side latency | average 0.06 ms, max 0.18 ms | same graphs |
 | Redis network | in 141 B/s at rest, peaks about 3.8 KB/s; out peaks about 3.2 KB/s | same graphs |
-| Render deploy, start to live | 2 min 30 s to 2 min 52 s over six deploys (`8e3011e`, `f68e8f1`, `5e9cb40`, `5ab0378`, `5bf64fa`, `8bf201b`) | Render deploy records |
-| Start command to Uvicorn up | 40 to 41 s | Render logs, `5ab0378` (14:06:36 to 14:07:17) and `8bf201b` (15:09:22 to 15:10:02) |
+| Render deploy, start to live | 2 min 30 s to 2 min 52 s over six deploys (`39b15d8`, `44cfd34`, `cc74b28`, `76f969d`, `9f4a66b`, `e6771a2`) | Render deploy records |
+| Start command to Uvicorn up | 40 to 41 s | Render logs, `76f969d` (14:06:36 to 14:07:17) and `e6771a2` (15:09:22 to 15:10:02) |
 | Restart resumes without seeding | logged 13:47:49 (cursor 130), 14:07:17 (cursor 130), 15:10:04 (cursor 1203); the only seeding was 12:24:42 | Render logs |
 | Wake from Render's sleep | one seen: the idle instance `fjk9l` logged `Shutting down` at 16:06:28, 15 minutes after its last request (15:51); a new instance `dj4vg` ran its start command at 16:11:25 and Uvicorn was up at 16:12:05 (40 s). The time from the waking request to the start command isn't in the logs | Render logs |
 
@@ -1616,7 +1616,7 @@ with no source wasn't measured.
 **Why the model step takes up to 100 ms.** On Render's free instance (0.15 CPU), the model step
 needs about 16 to 18 ms of CPU (p50, the scorer thread's own CPU time) but often takes about 100 ms
 of wall time: p50 from 15.9 ms (15:33:43) to 101.0 ms (15:30:23 and 15:38:43), p95 103 to 110 ms in
-seven of the eight windows since `8bf201b`. The difference is the thread waiting, not computing
+seven of the eight windows since `e6771a2`. The difference is the thread waiting, not computing
 (proven by the two columns). The write shows the same pattern: 0.5 ms of CPU, p95 wall often 81 to
 84 ms. Why it waits is not proven; two candidates:
 1. **CPU throttling on the 0.15 CPU instance (most consistent).** The jumps of about 85 to 90 ms
@@ -1897,8 +1897,8 @@ from spending the day's caps, and which headers protect a page that shows text f
 - **D8. Builds only when `web/` changed.** Vercel's ignored build step is
   `[ -n "$VERCEL_GIT_PREVIOUS_SHA" ] && git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" HEAD -- .`.
   It fails safe: a missing previous SHA, or a shallow clone where `git diff` can't find it, exits
-  non-zero, which means "build". Seen both ways: `88383ab` changed `web/` and built
-  (`dpl_8QhfDZP3RdUsmzsh7gPJJqSvkXeT`); `1d1749c` didn't and was skipped
+  non-zero, which means "build". Seen both ways: `802d15e` changed `web/` and built
+  (`dpl_8QhfDZP3RdUsmzsh7gPJJqSvkXeT`); `bd23c1b` didn't and was skipped
   (`dpl_EeU3fZYyyrZdVfSdz1zCb2CdgJFf`).
 - **D9. Measured in the 8b-1 spike** (function in `fra1`, near the Render API):
 
@@ -2047,7 +2047,7 @@ from spending the day's caps, and which headers protect a page that shows text f
   opens just fails, as before. One new test; a mutant that closes at once fails it. The brief
   connection this leaves only marks the demo active if the API's 30 s refresh lands inside it.
 - **D26. The browser asks for the stats once as soon as the page starts** (step 8d, the review's
-  review of 83fa7d5). The page the CDN hands out can be up to 15 minutes old (`s-maxage=300,
+  review of c5a70a2). The page the CDN hands out can be up to 15 minutes old (`s-maxage=300,
   stale-while-revalidate=600`), and its tiles showed that render's counts until the first 15 s
   refresh: on 27 Dec my phone showed 21 flagged where the API's window most likely held 25.
   Now `afterNextRender` makes one `/stats` call straight away, with `transferCache: false`, since

@@ -181,12 +181,12 @@ not rewritten.
 
 Verified on the real machine on 14 Dec 2026, before main moved: the
 Omen laptop (Windows, Git Bash, Python 3.13.16, ruff 0.16.10) ran the
-branch at `0d88ce1` from a clean tree. ruff passed, 165 tests passed in
+branch at `65d5477` from a clean tree. ruff passed, 165 tests passed in
 18.6 s, and `describe_scenarios.py` and `describe_rules.py` matched the
 sandbox digit for digit (284,526 events, 1,317 suppressed, 32 flagged
 on normal traffic). Main was then fast-forwarded, with no force-push.
 
-Test timings. The step 4 suite (`26087cf`) ran 116 tests in 0.68 s.
+Test timings. The step 4 suite (`03ca5cb`) ran 116 tests in 0.68 s.
 Step 5 took it to 165 tests in 14.40 s in the sandbox and 18.07 s on
 the laptop. The five slowest tests on each machine:
 
@@ -271,7 +271,7 @@ Sandbox: 185 tests in 15.9 to 17.3 s over three runs, of which the new
 file takes about 3 s.
 
 The review of the harness gated it NEEDS WORK on four missing
-tests and the laptop check. The laptop had already matched at `97ce8be`
+tests and the laptop check. The laptop had already matched at `0ab51bb`
 (185 passed in 20.47 s, scikit-learn 1.9.1, numpy 2.5.3, joblib 1.6.0).
 The follow-up commit adds:
 
@@ -506,7 +506,7 @@ Sandbox: 203 tests pass. The three scripts take about 45 s each.
 
 ## Entry 16: Step 6 closed, the v2 backlog, and where Redis runs
 
-The review passed the diagnosis fixes (`546f6b4`), which closes step 6. Its
+The review passed the diagnosis fixes (`92b7427`), which closes step 6. Its
 review also caught its own mistake: the margin check it had specified,
 `min(abs(score - threshold))`, is always 0, because the threshold is a
 validation row's own score. The scripts already print the rows at the
@@ -601,7 +601,7 @@ closed port, the 10 Redis tests error.
 
 ## Entry 18: The step 7 review: one writer per account, local-only tests, the slow marker
 
-The review gave `d960b63` NEEDS WORK with four items. All four are in one
+The review gave `4cf69ba` NEEDS WORK with four items. All four are in one
 fix commit.
 
 **1. Lost-update race.** `record()` read the account's stats, computed
@@ -651,7 +651,7 @@ refuse a closed localhost port, which made the closed-port rule test
 the laptop's fourth slowest.
 
 **4. ADR-014 as committed.** The four agreed edits were already in
-`3e98d6a`: D4 records the missing TLS with its four mitigations; the
+`5e871f6`: D4 records the missing TLS with its four mitigations; the
 step 7 merge rule requires the CI summary to show 0 skipped; D3 forbids
 `pull_request_target`; the rules-v2 backlog item names the fresh seed 43
 population (BUILD_LOG Entry 16 and README).
@@ -662,7 +662,7 @@ Also from the review: the eviction tie-break replay (0 evictions in
 
 ## Entry 19: Which laptop runs count against the 30 s budget
 
-The review passed `127dcae` on the code. Its laptop runs kept landing over
+The review passed `e3737c2` on the code. Its laptop runs kept landing over
 budget on unchanged code, and the suite's time roughly doubles when the
 laptop is short of memory: the four runs on this branch had 4,631 to
 6,088 MB available, against about 7 GB on 14 Dec, when the suite ran in
@@ -677,7 +677,7 @@ is now fixed (review, 23 Dec):
   module-scoped fixture refactor of `test_injection.py` (shared streams
   for the same-seed and draw-frequency tests). No `src/` change.
 
-The first run of `127dcae` on the laptop, after a restart with Teams,
+The first run of `e3737c2` on the laptop, after a restart with Teams,
 Outlook and VS Code closed, gave `209 passed, 12 skipped in 33.62s`
 with 5,528 MB available: the counts match; the time doesn't count.
 
@@ -849,7 +849,7 @@ What step 8a delivered:
 
 ## Entry 25: Step 8a starts: the CI speed budget, ADR-015 and ADR-016 (step 8a, commit 1)
 
-Step 7 closed at `6287a79`. One review covered the 8a plan and the hosting draft together and
+Step 7 closed at `ff0c5e3`. One review covered the 8a plan and the hosting draft together and
 released commits 1 to 3; commit 4 (the WebSocket and the demo process) waits for an addendum on
 the demo timeline, the process rules, the budget and the model file.
 
@@ -971,7 +971,7 @@ skip.
 
 ## Entry 28: The WebSocket, the daily caps and the REST budget (step 8a, commit 4a)
 
-The review passed commits 1 to 3, and my laptop run on `716d5a1` matched (259 passed, 64
+The review passed commits 1 to 3, and my laptop run on `fad3e33` matched (259 passed, 64
 skipped). The review approved the commit 4 addendum with four changes; this commit carries the ones
 for 4a.
 
@@ -1097,7 +1097,7 @@ into pass 2 and checks the reader holds only pass-2 events and reports pass 2, a
 
 ## Entry 30: The demo measured, and the caps lowered (step 8a, commit 5)
 
-The review passed 4a and 4b. My laptop run on `cec3b28` matched (276 passed, 90 skipped).
+The review passed 4a and 4b. My laptop run on `e986919` matched (276 passed, 90 skipped).
 
 **`scripts/measure_demo.py`** runs the real demo pieces against a local Redis and prints what they
 cost: seeding, idle, per event, the API with 10 viewers, WebSocket and REST sizes, and the month
@@ -1250,7 +1250,7 @@ runners, close to the 120 s limit, and asked for a split before 8b-3.
   The check catches a selection drifting: `-m "not redis and not slow"` in `test-core` gave 276 +
   92 = 368, which it rejects.
 
-**First run (`88383ab`):**
+**First run (`802d15e`):**
 
 | Job | Time |
 |---|---|
@@ -1461,13 +1461,13 @@ the service's remote-Redis switch not opening the test suite to a remote databas
 ## Entry 43: deploy prep, first commit (step 8c-4)
 
 - **Secret-scanner alert, 24 Dec.** GitGuardian flagged a "Generic Password" in
-  `tests/test_secrets.py` at 0f94b63; it was a made-up test value against a refused local port,
-  not a credential, so nothing needed rotating, and 6ebaec8 makes it a random value per run.
+  `tests/test_secrets.py` at 7b48f35; it was a made-up test value against a refused local port,
+  not a credential, so nothing needed rotating, and cb39275 makes it a random value per run.
 - The two older test URLs with fake passwords (`test_redis_rule.py`, `test_settings.py`) now
   build theirs the same way. A one-time scan of every blob in the history with detect-secrets
   1.5.0 found only those three test placeholders, hex hashes and npm integrity hashes.
 - With no API configured, the dashboard's tiles show a dash instead of the loading dots.
-- My laptop run of 6ebaec8 failed the two password tests: they looked for Linux's
+- My laptop run of cb39275 failed the two password tests: they looked for Linux's
   "Error 111", and Windows words a refused connection as "Error 22" or WinError 10061. They now
   look for the refused address or `ConnectionRefusedError`, which both systems print. CI runs on
   Linux only, so the laptop run is the one that catches wording like this.
@@ -1486,10 +1486,10 @@ Web 1 new and 1 extended (dashes with no API, dots while the server wakes).
   alone (it exits in 3.6 s there): the test sent the demo's output to a pipe it didn't read until
   the end. The demo's start-up traceback is about 5 KB, more than a Windows pipe holds, so the
   demo blocked writing it and was stopped at the test's 60 s deadline, with the traceback's last
-  line unwritten. That is also why the laptop's output at 6ebaec8 lacked that line. The output
+  line unwritten. That is also why the laptop's output at cb39275 lacked that line. The output
   now goes to a file, and the test checks redis-py's "connecting to 127.0.0.1:1", which both
   systems print once the line is written. A first fix that blamed Windows' slow refused
-  connections (4c31d18) was wrong and is undone here.
+  connections (71a4729) was wrong and is undone here.
 
 ## Entry 45: the demo is live (step 8c-4)
 
@@ -1725,7 +1725,7 @@ Python tests: 2 new. Without Redis: 288 passed, 95 skipped. With Redis and slow 
 
 ## Entry 58: the replay against live, check C, and the page cache settled (step 8d)
 
-Live checks on 27 Dec 2026, with main at `ad26b91` (Vercel production ready at 18:30 UTC; Render
+Live checks on 27 Dec 2026, with main at `680bb01` (Vercel production ready at 18:30 UTC; Render
 live at 18:34:47 UTC, both read through the providers' APIs). After this entry, live
 verification for step 8 is closed.
 
