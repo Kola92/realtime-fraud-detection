@@ -1613,3 +1613,46 @@ Tests: web 6 new, 1 changed (a 429 now shows a dash), 114 in all. No Python chan
   Mutant (stay `live` on a close) fails all three.
 
 Tests: web 3 new (117 in all). No Python test change.
+
+## Entry 55: the demo's flag rate, checked against the right file and the right days (step 8d)
+
+Chat 2's review of entry 54 asked for three things before the article quotes the number.
+
+- **Same file, not just the same label.** `replay_demo_pass.py` now hashes
+  `artifacts/isolation_forest.joblib` itself and refuses unless the first 12 characters are the
+  hosted `41f859989560`, then lets `load_model` hash it again against the card. The hosted label is
+  the same thing: the card's `sha256` is the file's hash, and `load_model` refuses to start the
+  scorer when they differ. With the version changed by one character, the script refuses (exit 1).
+- **Anyone can reproduce it.** Two runs print the same bytes (compared with `cmp`). The command and
+  its whole output, in the sandbox on 27 Dec 2026:
+
+```
+python scripts/replay_demo_pass.py
+model file sha256 41f85998956036acc21ab5ba7092b132ed43237bce99346eb0916d548cdaa6b1
+threshold 0.573152593859
+accounts 300, seed 44; warm-up events 9833
+one pass: 2026-01-19 08:03 to 2026-03-05 22:59 UTC
+  scored                31985
+  flagged                 457    1.43%
+    rules only             15    0.05%
+    model only            272    0.85%
+    both                  170    0.53%
+test days only: 2026-02-14 to 2026-03-05 22:59 UTC
+  scored                13901
+  flagged                 170    1.22%
+    rules only              4    0.03%
+    model only            103    0.74%
+    both                   63    0.45%
+```
+
+- **What 1.37% covers.** It is the combined row (either signal) in docs/RULES_AND_SCENARIOS.md:
+  3,849 alerts in 281,325 events, 1.368%, over the test days only (14 Feb to 5 Mar 2026), with
+  6,000 accounts and seed 42. The demo's whole pass covers more days (19 Jan from 08:00 to 5 Mar)
+  and fewer, different accounts (300, seed 44). Over the same test days the demo flags 1.22% (170 of
+  13,901). Its higher whole-pass rate, 1.43%, comes from the earlier days.
+
+So the honest sentence for the article: over the evaluation's test days the hosted demo flags
+1.22% of events, against 1.37% offline; the population is 300 accounts and seed 44, against
+6,000 accounts and seed 42. Over one whole pass of the demo it is 1.43%.
+
+Tests: no change (the script is checked by running it, as above).
