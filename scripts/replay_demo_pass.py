@@ -19,10 +19,12 @@ demo reports. Two runs print the same bytes.
 import argparse
 import hashlib
 import sys
+from collections import Counter
 from datetime import datetime
 
 import numpy as np
 
+from fraudsvc.api.reader import WINDOW_EVENTS
 from fraudsvc.core.features import FeatureExtractor
 from fraudsvc.core.rules import evaluate_rules
 from fraudsvc.core.settings import DEFAULT_MODEL_DIR
@@ -35,6 +37,11 @@ from fraudsvc.scorer.model import MODEL_FILE, anomaly_scores, load_model
 # first 12 characters, and its threshold.
 HOSTED_VERSION = "41f859989560"
 HOSTED_THRESHOLD = "0.573152593859"
+
+
+# The two readings on Kola's phone, 27 Dec 2026 (Chat 2's check A file): the dashboard's
+# simulated clock, and the flagged count its tiles showed for the newest 500 events.
+PHONE_READINGS = (("2026-01-23T11:06:00+00:00", 21), ("2026-01-23T11:22:00+00:00", 25))
 
 
 def file_sha256(path) -> str:
@@ -98,7 +105,48 @@ def main() -> int:
         rules[in_test],
         model[in_test],
     )
+    windows(timeline, rules | model)
     return 0
+
+
+def windows(timeline, flagged: np.ndarray) -> None:
+    """The dashboard's flag rate is over the newest 500 scored events (the reader's window). Every
+    such window in the pass, then the ones ending at the phone's two readings."""
+    times = [event.occurred_at for event, _ in timeline.live]
+    sums = np.concatenate([[0], np.cumsum(flagged)])
+    counts = sums[WINDOW_EVENTS:] - sums[:-WINDOW_EVENTS]  # counts[k]: events k .. k+499
+    top = int(np.argmax(counts))
+    print(f"every {WINDOW_EVENTS}-event window in the pass ({len(counts)} of them), flagged count")
+    print(f"  median {np.median(counts):g} ({np.median(counts) / WINDOW_EVENTS:.2%})")
+    p95 = np.percentile(counts, 95, method="lower")
+    print(f"  95th percentile {p95:g} ({p95 / WINDOW_EVENTS:.2%})")
+    end = times[top + WINDOW_EVENTS - 1]
+    print(
+        f"  maximum {counts[top]} ({counts[top] / WINDOW_EVENTS:.2%}), first reached by the window"
+        f" {times[top]:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} UTC"
+    )
+    print("  flagged events in that window, by what the generator injected:")
+    print_mix(timeline, flagged, top)
+    print("phone readings against the window ending at the last event at or before that minute")
+    for at, phone in PHONE_READINGS:
+        cutoff = datetime.fromisoformat(at).replace(second=59)
+        last = max(i for i, t in enumerate(times) if t <= cutoff)
+        count = int(sums[last + 1] - sums[last + 1 - WINDOW_EVENTS])
+        print(f"  {cutoff:%Y-%m-%d %H:%M} UTC: replay {count} of {WINDOW_EVENTS}, phone {phone}")
+    print("  flagged events in the replay's window at the last reading:")
+    print_mix(timeline, flagged, last + 1 - WINDOW_EVENTS)
+
+
+def print_mix(timeline, flagged: np.ndarray, start: int) -> None:
+    """What the generator injected behind each flagged event of the window starting at start."""
+    span = slice(start, start + WINDOW_EVENTS)
+    mix = Counter(
+        truth.scenario.value if truth is not None else "normal"
+        for (_, truth), hit in zip(timeline.live[span], flagged[span], strict=True)
+        if hit
+    )
+    for name, n in sorted(mix.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"    {name:<20}{n:>4}")
 
 
 def report(title: str, rules: np.ndarray, model: np.ndarray) -> None:

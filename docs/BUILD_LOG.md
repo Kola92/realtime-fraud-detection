@@ -1656,3 +1656,47 @@ So the honest sentence for the article: over the evaluation's test days the host
 6,000 accounts and seed 42. Over one whole pass of the demo it is 1.43%.
 
 Tests: no change (the script is checked by running it, as above).
+
+## Entry 56: how far the demo's 500-event flag rate swings, and the replay against the phone (step 8d)
+
+Kola's phone showed a flag rate of 4.20% then 5.00% (Chat 2's check A file), against 1.43% for a
+whole pass. Chat 2 asked for that to be measured, not explained. `replay_demo_pass.py` now also
+counts the flags in every 500-event window of the pass (the API's window, `WINDOW_EVENTS`), the
+injected scenarios behind the flags in the busiest one, and the windows ending at the phone's two
+readings. Two runs print the same bytes. The command and the new part of its output, 27 Dec 2026:
+
+```
+python scripts/replay_demo_pass.py
+every 500-event window in the pass (31486 of them), flagged count
+  median 5 (1.00%)
+  95th percentile 19 (3.80%)
+  maximum 26 (5.20%), first reached by the window 2026-01-25 10:12 to 2026-01-26 07:47 UTC
+  flagged events in that window, by what the generator injected:
+    velocity_burst        23
+    normal                 2
+    account_drain          1
+phone readings against the window ending at the last event at or before that minute
+  2026-01-23 11:06 UTC: replay 25 of 500, phone 21
+  2026-01-23 11:22 UTC: replay 25 of 500, phone 25
+  flagged events in the replay's window at the last reading:
+    card_testing          20
+    normal                 3
+    shopping_burst         2
+```
+
+- **Swing.** The median window holds 5 flags (1.00%), the 95th percentile 19 (3.80%) and the
+  maximum 26 (5.20%). A reading of 4 to 5% is in the top 5% of windows, not outside the range. The
+  busiest window is one velocity burst (23 of its 26 flags); the phone's window at 11:22 is one
+  card-testing burst (20 of 25). A 500-event window at about one event a second holds a burst for
+  over 8 minutes, so one burst moves the tile by several points.
+- **Phone against replay.** At 11:22 the two agree: 25 and 25. At 11:06 they don't: the phone
+  showed 21 and the replay has 25 for every window ending from 10:50 to 11:25. The replay's
+  window did hold exactly 21 earlier that simulated day (03:21 to 08:47, and 09:20 to 09:24).
+  The likely cause is the page, not the scorer. The tiles start from the stats the server
+  rendered into the page. Vercel's CDN keeps a page for 300 s and serves it stale for up to 600 s
+  more (`PAGE_CACHE_CONTROL`, web/src/app/cache-policy.ts). The browser's first own fetch of
+  `/stats` comes 15 s after the page loads (`STATS_REFRESH_MS`). The first screenshot was taken
+  9 events after arrival, so before that fetch. Kola's laptop check had loaded `/` about four
+  minutes before. **Not proven:** I didn't see that request's cache headers.
+
+Tests: no change.
