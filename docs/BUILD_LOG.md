@@ -1763,7 +1763,7 @@ verification for step 8 is closed.
     api   stats: 500 events, 7 flagged, window 2026-01-23T23:47:58Z to 2026-01-24T15:12:14Z, pass 1
   ```
 
-  The first page had no stats in it (the server render's 1.5 s wait for Render ran out), which
+  The first page had no stats in it (most likely the server render's 1.5 s wait for the sleeping Render ran out), which
   is the render that gets `s-maxage=30`; 19:06:48 + 30 s = 19:07:18, before the second request
   at 19:07:49. Vercel's docs say it consumes `s-maxage` (Caching >
   Cache-Control headers: "Vercel consumes s-maxage, so the browser receives cache-control:
