@@ -274,6 +274,20 @@ describe('LiveFeed', () => {
     expect(socket.closed).toBe(true);
   });
 
+  for (const code of [1001, 1006, 1012]) {
+    it(`leaves Live when the server closes an open socket with ${code}, and reconnects`, () => {
+      const { feed, sockets, clock, last } = setup();
+      feed.connect();
+      last().openNow();
+      last().receive({ type: 'snapshot', pass: 1, events: [feedEvent(1)] });
+      expect(feed.status()).toBe('live');
+      last().drop(code); // a server shutdown or restart, as when Render spins the instance down
+      expect(feed.status()).toBe('waking');
+      clock.advance(1000);
+      expect(sockets.length).toBe(2);
+    });
+  }
+
   it('closes a still-connecting socket only once it opens, and handles nothing before', () => {
     const { feed, clock, last } = setup();
     feed.connect();

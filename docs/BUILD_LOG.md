@@ -1597,3 +1597,19 @@ Docs only; no test change.
 
 Tests: web 6 new, 1 changed (a 429 now shows a dash), 114 in all. No Python change.
 
+
+## Entry 54: the demo's own flag rate, and a test that Live can't outlive the server (step 8d)
+
+- `scripts/replay_demo_pass.py` replays one whole pass of the hosted demo in memory: the same
+  timeline (300 accounts, seed 44, from day 14 at 08:00 UTC), the same warm-up (9,833 events, the
+  number the hosted seeding logged), and the model the host reports (`41f859989560`, threshold
+  0.573152593859). One pass scores 31,985 events and flags 457, 1.43%: 15 by the rules only, 272
+  by the model only, 170 by both. That is the number to set beside the offline 1.37%, which came
+  from 6,000 accounts, not 300. A 500-event window on the dashboard swings around it (1.60%,
+  1.80%, 3.60% were seen on 25 Dec) when it lands on an injected burst.
+- Chat 2 asked for a test that the Live badge can't stay on after the server goes away. There
+  wasn't one: the existing drop tests closed sockets that had never opened. Three new cases: an
+  open, live socket closed with 1001, 1006 or 1012 moves the feed to `waking` and reconnects.
+  Mutant (stay `live` on a close) fails all three.
+
+Tests: web 3 new (117 in all). No Python test change.
