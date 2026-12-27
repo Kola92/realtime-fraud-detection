@@ -1750,14 +1750,33 @@ verification for step 8 is closed.
   API showed 1 flagged, ending 18:15:11. So ADR-017's cache policy works as written. The
   earlier MISSes each followed a gap longer than the copy's freshness. In the 19:06/19:07 pair,
   Render was asleep, so the first render carried no stats, got the degraded `s-maxage=30`, and
-  the second request came 64 s later. Vercel's docs say it consumes `s-maxage` (Caching >
+  the second request came 64 s later. Kola's output for that pair:
+
+  ```
+  reading 1 at 2026-12-27 19:06:45 UTC
+    page  x-vercel-cache MISS, age 0, cache-control public, date Sun, 27 Dec 2026 19:06:48 GMT
+    page  stats: none in the page
+    api   stats: 500 events, 7 flagged, window 2026-01-23T23:47:58Z to 2026-01-24T15:12:14Z, pass 1
+  reading 1 at 2026-12-27 19:07:49 UTC
+    page  x-vercel-cache MISS, age 0, cache-control public, date Sun, 27 Dec 2026 19:07:50 GMT
+    page  stats: 500 events, 7 flagged, window 2026-01-23T23:47:58Z to 2026-01-24T15:12:14Z, pass 1
+    api   stats: 500 events, 7 flagged, window 2026-01-23T23:47:58Z to 2026-01-24T15:12:14Z, pass 1
+  ```
+
+  The first page had no stats in it (the server render's 1.5 s wait for Render ran out), which
+  is the render that gets `s-maxage=30`; 19:06:48 + 30 s = 19:07:18, before the second request
+  at 19:07:49. Vercel's docs say it consumes `s-maxage` (Caching >
   Cache-Control headers: "Vercel consumes s-maxage, so the browser receives cache-control:
   public, max-age=0, must-revalidate"). Our browser-side header reads `public` only, so the docs'
   example doesn't match us exactly. The server's own header, seen on a local production build,
   is `public, s-maxage=300, stale-while-revalidate=600`.
-- **Check C: D26 works on live.** Incognito, Network log cleared, one load at 19:17 UTC, while
-  the cached page above (5 flagged) was still fresh: exactly one `stats` request (fetch, 200,
-  180 ms), and the tiles showed 1 flagged, the API's count, not the page's 5.
+- **Check C (19:17 UTC, Incognito): one `stats` request about 3 s after load.** The page
+  carried stats (it was served from a cached or freshly rendered copy with the API awake), so
+  the old no-stats path couldn't fire; the request is D26's start-up ask. Whether the tiles
+  replaced cached counts isn't shown, because the copy's age at that load wasn't captured: the
+  copy rendered at 19:11:05 was fresh until 19:16:05 (19:11:05 + 300 s), and the load came about
+  55 s after that, so it was either served `STALE` or rendered again. (An earlier draft of this
+  check said the copy was still fresh; Chat 2 caught the subtraction, lessons row 33.)
 - **The phone's 21 at 11:06 (entry 56):** well supported, not proven for that one request. The
   mechanism, a cached page carrying older stats, is now seen on live, and D26 removes it for
   visitors.

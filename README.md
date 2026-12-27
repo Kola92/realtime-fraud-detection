@@ -118,6 +118,10 @@ it checks that the separate runs add up to the whole suite.
   often waits about 100 ms for its 16 to 18 ms of work. It sleeps after 15 idle minutes and
   takes about a minute to wake. The demo publishes about one event a second, and only while
   someone is watching, with a cap of 5,000 events a day (ADR-015).
+- **Cached pages.** Vercel keeps each rendered page for up to 5 minutes (and serves it stale
+  while it re-renders), so the counts inside a page can be minutes old. The browser asks the API
+  for fresh counts as soon as the page starts, past Angular's own cached copy, so the tiles don't
+  show old numbers for long (ADR-017 D26).
 - **No TLS to Redis.** The free Redis Cloud plan doesn't offer it. The data is synthetic; a
   real deployment needs TLS (ADR-014).
 - **Drain detection is weak:** 52.5% of drain instances caught on test, combined. Normal
