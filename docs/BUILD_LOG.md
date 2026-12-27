@@ -1722,3 +1722,44 @@ Chat 2 approved the fix proposed in entry 56 and asked for a way to test the cac
   byte for byte (checked with `cmp`).
 
 Python tests: 2 new. Without Redis: 288 passed, 95 skipped. With Redis and slow tests: 383 passed.
+
+## Entry 58: the replay against live, check C, and the page cache settled (step 8d)
+
+Live checks on 27 Dec 2026, with main at `ad26b91` (Vercel production ready at 18:30 UTC; Render
+live at 18:34:47 UTC, both read through the providers' APIs). After this entry, live
+verification for step 8 is closed.
+
+- **Replay against the live scorer: four readings, four exact matches.** Kola ran
+  `read_live_stats.py` once before the merge and `--api-only --times 3 --every 30` after it,
+  with the dashboard open so the demo was publishing. For each reading, `replay_demo_pass.py
+  --at <last_occurred_at>` gave the same flagged count and the same first and last event:
+
+  | Reading (UTC) | Flagged of 500 | Window (simulated, Jan 2026) |
+  |---|---|---|
+  | 18:29:36 | 4 | 23rd 09:39:21 to 23rd 19:29:25 |
+  | 18:34:54 | 3 | 23rd 10:49:40 to 23rd 21:27:00 |
+  | 18:35:25 | 3 | 23rd 11:38:12 to 23rd 23:22:16 |
+  | 18:35:56 | 7 | 23rd 12:24:02 to 24th 04:42:30 |
+
+  The offline replay matched the live scorer's window counts, with the same first and last event,
+  at every reading we took (n = 4). The merge didn't touch the scorer, so the pre-merge reading
+  counts.
+- **Vercel caches the page, and the cached page carried old counts.** Two readings 12 s apart,
+  19:15:45 and 19:15:57 UTC: `x-vercel-cache HIT`, `age 281` then `293`, page rendered at
+  19:11:05. The stats inside the page showed 5 flagged with the window ending 24 Jan 15:18:52; the
+  API showed 1 flagged, ending 18:15:11. So ADR-017's cache policy works as written. The
+  earlier MISSes each followed a gap longer than the copy's freshness. In the 19:06/19:07 pair,
+  Render was asleep, so the first render carried no stats, got the degraded `s-maxage=30`, and
+  the second request came 64 s later. Vercel's docs say it consumes `s-maxage` (Caching >
+  Cache-Control headers: "Vercel consumes s-maxage, so the browser receives cache-control:
+  public, max-age=0, must-revalidate"). Our browser-side header reads `public` only, so the docs'
+  example doesn't match us exactly. The server's own header, seen on a local production build,
+  is `public, s-maxage=300, stale-while-revalidate=600`.
+- **Check C: D26 works on live.** Incognito, Network log cleared, one load at 19:17 UTC, while
+  the cached page above (5 flagged) was still fresh: exactly one `stats` request (fetch, 200,
+  180 ms), and the tiles showed 1 flagged, the API's count, not the page's 5.
+- **The phone's 21 at 11:06 (entry 56):** well supported, not proven for that one request. The
+  mechanism, a cached page carrying older stats, is now seen on live, and D26 removes it for
+  visitors.
+
+No code change. Tests unchanged: 288 passed, 95 skipped without Redis.
